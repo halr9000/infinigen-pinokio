@@ -42,6 +42,30 @@ class StudioTests(unittest.TestCase):
                 self.assertEqual(self.client.post("/jobs/demo-1/render",json={**data,**bad}).status_code,400)
             self.assertEqual(self.client.post("/jobs/missing/render",json=data).status_code,404)
 
+    def test_saved_cameras_and_frame_range(self):
+        source = self.folder/"source"
+        source.mkdir()
+        (source/"scene.blend").touch()
+        url = "/jobs/source/cameras"
+        data = dict(name="Wide", motion="orbit", seconds=2, quality="proof",
+                    position=[0,0,3], target=[0,0,0], up=[0,1,0], ratio=1.5, fov=48,
+                    first=12, last=13, stereo=True)
+        saved = self.client.post(url,json=data).json["Wide"]
+        self.assertEqual(saved["frames"],2)
+        self.assertEqual(saved["images"],4)
+        self.assertTrue(saved["sequence"])
+        self.assertEqual(self.client.get(url).json["Wide"],saved)
+        for bad in ({"first":0},{"last":49},{"last":11},{"stereo":"yes"},{"baseline":0},
+                    {"orthoHeight":3},{"sequence":1},{"name":"   "}):
+            self.assertEqual(self.client.post(url,json={**data,**bad}).status_code,400)
+        self.assertEqual(self.client.delete(url,json={"name":"Wide"}).json,{})
+        self.assertEqual(self.client.get("/jobs/missing/cameras").status_code,404)
+
+    def test_single_frame_from_path(self):
+        shot = server.shots.settings(dict(motion="push",quality="hd",position=[0,0,3],
+                                     target=[0,0,0],up=[0,1,0],ratio=1,fov=48,first=25,last=25))
+        self.assertEqual((shot["frames"],shot["images"],shot["first"]),(1,1,25))
+
     def test_invalid_settings(self):
         for k,v in (("aspect","auto"), ("quality","max"), ("herd",19), ("trees",-1), ("birds",True),
                     ("caves","true"), ("water",96), ("erosion",61)):

@@ -37,6 +37,18 @@ The panel estimates render time and shows the wait separately. Queue a shot, the
 
 Each render enters the existing queue as a separate creation. It reads the original Blender file without modifying it. Additional samples reduce noise. To increase terrain geometry, generate a finer scene first.
 
+### Saved cameras and frame exports
+
+In **Render**, choose **Save**, name the camera and save it. Recall it from the camera menu for that scene. The pose, projection, move and export options return together. The current window sets the output aspect ratio. Deleting a camera leaves existing renders intact.
+
+Expand **Frame range & camera data** to choose the first and last frame, inclusive and starting at 1. The duration defines the full path at 24 fps. For example, frames 12–13 of a two-second orbit sample the original 48-frame move. Set both fields to the same number for one PNG.
+
+**Parallel stereo** requires perspective. It offsets each eye by half the spacing along the camera's horizontal axis, assuming one Blender unit per meter. The default spacing is 65 mm. The PNG or MP4 shows the left eye. The ZIP contains both eyes. A mono sequence ZIP is optional. Allow disk space for temporary PNGs and the archive.
+
+Every new render includes camera JSON in Downloads. Each record maps an image to its original frame number, eye, camera-to-world transform and projection matrix. Matrices use row-major storage with column vectors. Blender world coordinates are Z-up. Multiply a world point by the inverse camera transform and then the projection, divide by clip W and flip Y for top-left pixel coordinates.
+
+The API supports GET, POST and DELETE on `/jobs/<scene>/cameras`. POST takes a name and the same camera settings as `/jobs/<scene>/render`. DELETE takes a JSON name. The optional render fields are `first`, `last`, `sequence`, `stereo` and `baseline` in meters. Run `python verify_cameras.py` in the Studio app environment for an isolated Cycles calibration check.
+
 ## Viewer
 
 New UI jobs skip still rendering. The API supports optional PNGs with `render: true` and an aspect of `16:9`, `9:16` or `1:1`. The UI uses wide framing for desktop Nature generation and portrait framing on narrow portrait phones.

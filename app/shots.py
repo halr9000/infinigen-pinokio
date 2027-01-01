@@ -1,5 +1,6 @@
 """Studio camera jobs. Camera coordinates arrive in glTF Y-up space."""
 import math
+import json
 
 PRESETS = {"proof": (640, 8), "hd": (1920, 96), "ultra": (3840, 256)}
 
@@ -31,6 +32,15 @@ def settings(data):
         raise ValueError
     ratio = number(data.get("ratio"), .1, 10)
     height = number(data.get("orthoHeight", 0), 0, 1e7)
+    count = 1 if mode=="still" else duration*24
+    first, last = data.get("first",1), data.get("last",count)
+    if type(first)!=int or type(last)!=int or not 1 <= first <= last <= count:
+        raise ValueError
+    stereo = data.get("stereo",False)
+    sequence = data.get("sequence",False)
+    if type(stereo)!=bool or type(sequence)!=bool or (stereo and height):
+        raise ValueError
+    baseline = number(data.get("baseline",.065), .001, 1)
     size, samples = PRESETS[quality]
     width = size if ratio >= 1 else 2*round(size*ratio/2)
     pixels = size if ratio <= 1 else 2*round(size/ratio/2)
@@ -40,7 +50,9 @@ def settings(data):
         raise ValueError
     return dict(position=position, target=target, up=up, orthoHeight=height, ratio=ratio, seconds=duration,
                 fov=number(data.get("fov"), 1, 150), width=width, height=pixels,
-                samples=samples, frames=1 if mode=="still" else duration*24,
+                samples=samples, frames=last-first+1, first=first, last=last,
+                stereo=stereo, baseline=baseline, sequence=sequence or stereo,
+                images=(last-first+1)*(2 if stereo else 1),
                 motion=mode, quality=quality)
 
 
@@ -84,15 +96,29 @@ def render(scene, shot, output):
         key.rotation_euler = rotation.to_euler()
     frames = shot["frames"]
     scene.render.use_persistent_data = frames > 1
-    for i in range(frames):
-        t = i/max(1, frames-1)
+    records = []
+    eyes = [("left",-.5),("right",.5)] if shot["stereo"] else [("mono",0)]
+    for i in range(shot["first"],shot["last"]+1):
+        t = (i-1)/(shot["seconds"]*24-1)
         turn = Quaternion((0,0,1), math.radians(45)*t if shot["motion"]=="orbit" else 0)
         scale = 1-.3*t if shot["motion"]=="push" else 1
-        camera.location = target + (turn @ (eye-target))*scale
+        center = target + (turn @ (eye-target))*scale
         camera.rotation_quaternion = turn @ rotation
         if shot["orthoHeight"]:
             lens.ortho_scale = shot["orthoHeight"]*scale
-        print(f"Studio frame {i+1}/{frames}", flush=True)
-        scene.render.filepath = str(output / f"{i:04}.png")
-        bpy.ops.render.render(write_still=True)
-        (output.parent/"frames.txt").write_text(str(i+1))
+        for name,offset in eyes:
+            camera.location = center + camera.rotation_quaternion @ Vector((offset*shot["baseline"],0,0))
+            bpy.context.view_layer.update()
+            projection = camera.calc_matrix_camera(bpy.context.evaluated_depsgraph_get(),
+                                                   x=shot["width"], y=shot["height"])
+            filename = f"{name}-{i:04}.png"
+            records.append(dict(frame=i, eye=name, file=filename,
+                                camera_to_world=[list(row) for row in camera.matrix_world],
+                                projection=[list(row) for row in projection]))
+            print(f"Studio frame {i} {name}", flush=True)
+            scene.render.filepath = str(output / filename)
+            bpy.ops.render.render(write_still=True)
+            (output.parent/"frames.txt").write_text(str(len(records)))
+    metadata = dict(shot=shot, fps=24, frames=records,
+                    coordinates="Blender Z-up, camera looks down -Z with +Y up. Row-major matrices, column vectors. Projection maps camera to OpenGL clip space.")
+    (output/"cameras.json").write_text(json.dumps(metadata,indent=2))

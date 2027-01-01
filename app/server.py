@@ -3,6 +3,7 @@ import os
 import subprocess
 import psutil
 import tempfile
+import zipfile
 import shots
 import sys
 import threading
@@ -94,10 +95,10 @@ def plan(settings):
             try:
                 previous = json.loads(path.read_text())
                 if all(previous[k]==settings[k] for k in ("source","backend")) and previous["quality"]==shot["quality"]:
-                    return {"Blender render":5+previous["per_frame"]*shot["frames"]}
+                    return {"Blender render":5+previous["per_frame"]*shot["images"]}
             except (ValueError, KeyError, OSError):
                 continue
-        return {"Blender render": 5+seconds*shot["frames"]*(5 if settings["backend"]=="CPU" else 1)}
+        return {"Blender render": 5+seconds*shot["images"]*(5 if settings["backend"]=="CPU" else 1)}
     name = settings["generator"]
     terrain = name in terrain_defaults
     stages = {}
@@ -225,12 +226,24 @@ def render_shot(folder, settings, log):
         backend = settings["backend"]
         exe = python_gpu if backend=="CUDA" else sys.executable
         call([exe, "-u", "preview.py", source, backend, "512", "8", "16:9", frames])
-        if settings["shot"]["frames"]==1:
-            (frames/"0000.png").replace(folder/"render.png")
+        shot = settings["shot"]
+        prefix = "left" if shot["stereo"] else "mono"
+        if shot["sequence"]:
+            with zipfile.ZipFile(frames/"sequence.zip","w") as archive:
+                for path in [frames/"cameras.json", *sorted(frames.glob("*.png"))]:
+                    if cancelled.is_set():
+                        raise Cancelled
+                    archive.write(path,path.name)
+        if shot["frames"]==1:
+            (frames/f"{prefix}-{shot['first']:04}.png").replace(folder/"render.png")
         else:
-            call(["ffmpeg","-loglevel","error","-framerate","24","-i",str(frames/"%04d.png"),
+            call(["ffmpeg","-loglevel","error","-framerate","24","-start_number",str(shot["first"]),
+                  "-i",str(frames/f"{prefix}-%04d.png"),
                   "-c:v","libx264","-crf","16","-pix_fmt","yuv420p","-movflags","+faststart",frames/"movie.mp4"])
             (frames/"movie.mp4").replace(folder/"movie.mp4")
+        (frames/"cameras.json").replace(folder/"cameras.json")
+        if shot["sequence"]:
+            (frames/"sequence.zip").replace(folder/"sequence.zip")
 
 
 def run(folder, args, settings, view_only=False):
@@ -245,7 +258,7 @@ def run(folder, args, settings, view_only=False):
                 duration = time.monotonic()-progress["start"]
                 (folder/"render-time.json").write_text(json.dumps(dict(
                     source=settings["source"],backend=settings["backend"],quality=settings["shot"]["quality"],
-                    per_frame=duration/settings["shot"]["frames"])))
+                    per_frame=duration/settings["shot"]["images"])))
                 state = "Complete"
                 return
             if settings.get("generator") in nature.RECIPES:
@@ -316,10 +329,38 @@ def launch(folder, args, settings, view_only=False):
     stages = {"Preparing 3D view":12} if view_only else plan(settings)
     cancelled.clear()
     active = folder.name
-    progress["frames"] = settings.get("shot",{}).get("frames",1)
+    progress["frames"] = settings.get("shot",{}).get("images",1)
     progress.update(start=time.monotonic(),since=time.monotonic(),stages=stages,
                     stage=next(iter(stages)),view_only=view_only,percent=0)
     threading.Thread(target=run,args=(folder,args,settings,view_only),daemon=True).start()
+
+
+@app.route("/jobs/<job>/cameras", methods=["GET","POST","DELETE"])
+def saved_cameras(job):
+    source = outputs/job
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+",job) or not (source/"scene.blend").is_file():
+        abort(404)
+    path = source/"views.json"
+    with lock:
+        views = json.loads(path.read_text()) if path.exists() else {}
+        if request.method=="GET":
+            return views
+        data = request.get_json()
+        name = data.get("name") if isinstance(data,dict) else None
+        if not isinstance(name,str) or not 1<=len(name.strip())<=48:
+            abort(400)
+        name = name.strip()
+        if request.method=="DELETE":
+            views.pop(name,None)
+        else:
+            try:
+                views[name] = shots.settings(data)
+            except ValueError:
+                abort(400)
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(views))
+        temp.replace(path)
+        return views
 
 
 @app.post("/jobs/<job>/render/estimate")
@@ -505,7 +546,7 @@ def status(job):
     # Native stages leave intermediate assets and links under coarse/. Keep
     # them out of the transfer list and avoid traversing them on every poll.
     if settings and "shot" in settings:
-        files = [folder/name for name in ("render.png","movie.mp4","run.log")]
+        files = [folder/name for name in ("render.png","movie.mp4","run.log","sequence.zip","cameras.json")]
     elif settings and settings.get("generator") in nature.RECIPES:
         files = [folder/name for name in ("Camera/0000.png", "scene.blend", "view.glb",
                  "settings.json", "run.log", "view.log", "polycounts.txt", "timing.json", "args.json")]

@@ -53,7 +53,12 @@ function toggle(name){
  el(name).hidden=false
  document.querySelector('[data-panel="'+name+'"]').setAttribute('aria-expanded','true')
  if(name==='history')history()
- if(name==='shotPanel')shotOptions()
+ if(name==='shotPanel'){
+   el('nameView').hidden=true
+   el('shotPanel').scrollTop=0
+   loadCameras().catch(fail)
+   shotOptions()
+ }
  if(name==='quality'){quality();explain(el('level'))}
  if(name==='edit')explain(el('gen'))
  if(name==='files')downloads()
@@ -262,7 +267,7 @@ function syncJobs(info){
  queued=info.queued||[]
  estimates=info.estimates||{}
  const badge=el('queueBadge')
- if(panel==='shotPanel')el('renderView').textContent=(active?'Queue ':'Render ')+(el('motion').value==='still'?'PNG':'MP4')
+ if(panel==='shotPanel')renderLabel()
  badge.hidden=!active||selected===active&&queued.length===0
  if(active){
    const total=totalWait([active,...queued])
@@ -346,29 +351,117 @@ function history(){
  }
  if(!jobs.length)list.textContent='Your scenes will appear here.'
 }
+let cameras={}
+async function loadCameras(){
+ const id=sceneId()
+ const saved=await api('/jobs/'+id+'/cameras')
+ if(id!==sceneId())return
+ cameras=saved
+ el('views').replaceChildren(new Option('Current view',''),...Object.keys(saved).sort().map(name=>new Option(name,name)))
+ el('removeView').hidden=true
+}
+function setShot(shot){
+ el('motion').value=shot.motion
+ el('seconds').value=String(shot.seconds||4)
+ el('finish').value=shot.quality
+ el('firstFrame').value=shot.first||1
+ el('lastFrame').value=shot.motion==='still'?+el('seconds').value*24:shot.last||shot.frames
+ el('stereo').checked=!!shot.stereo
+ el('sequence').checked=!!shot.sequence
+ el('baseline').value=Math.round(1000*(shot.baseline||.065))
+}
+el('views').onchange=()=>{
+ const shot=cameras[el('views').value]
+ el('removeView').hidden=!shot
+ if(!shot)return
+ view.restoreShot(shot)
+ setShot(shot)
+ shotOptions()
+}
+el('saveView').onclick=()=>{
+ el('nameView').hidden=!el('nameView').hidden
+ if(!el('nameView').hidden){el('viewName').value='';el('viewName').focus()}
+}
+el('nameView').onsubmit=async e=>{
+ e.preventDefault()
+ const name=el('viewName').value.trim()
+ if(!name||Object.hasOwn(cameras,name)){notify('Choose a new camera name.');return}
+ if(!validShot()){notify('Check the frame range and spacing.');return}
+ try{
+   await api('/jobs/'+sceneId()+'/cameras',{...shotData(),name})
+   await loadCameras()
+   el('views').value=name
+   el('removeView').hidden=false
+   el('nameView').hidden=true
+   el('views').focus({preventScroll:true})
+ }catch(e){fail(e)}
+}
+el('removeView').onclick=async()=>{
+ const name=el('views').value
+ if(!name||!confirm('Delete camera “'+name+'”?'))return
+ try{
+   const res=await fetch('/jobs/'+sceneId()+'/cameras',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})})
+   if(!res.ok)throw Error('Could not delete camera.')
+   await loadCameras()
+ }catch(e){fail(e)}
+}
 function shotData(){
- return {...view.snapshot(),motion:el('motion').value,quality:el('finish').value,seconds:+el('seconds').value}
+ const movie=el('motion').value!=='still'
+ return {...view.snapshot(),motion:el('motion').value,quality:el('finish').value,seconds:+el('seconds').value,
+   first:movie?+el('firstFrame').value:1,last:movie?+el('lastFrame').value:1,
+   sequence:el('sequence').checked,stereo:el('stereo').checked,
+   baseline:el('stereo').checked?+el('baseline').value/1000:.065}
+}
+function validShot(){
+ const data=shotData()
+ return Number.isInteger(data.first)&&Number.isInteger(data.last)&&data.first>=1&&data.last>=data.first&&data.last<=24*data.seconds&&data.baseline>=.001&&data.baseline<=1
 }
 function shotOptions(){
  const token=++shotToken
  renderEstimate=0
+ const movie=el('motion').value!=='still'
+ el('lengthRow').hidden=el('frameRange').hidden=!movie
+ el('firstFrame').max=el('lastFrame').max=24*el('seconds').value
+ const ortho=!!view.snapshot().orthoHeight
+ el('stereo').disabled=ortho
+ if(ortho)el('stereo').checked=false
+ const stereo=el('stereo').checked
+ if(stereo)el('sequence').checked=true
+ el('sequence').disabled=stereo
+ el('baselineRow').hidden=!stereo
+ el('exportHint').textContent=ortho?'Switch to perspective for stereo.':stereo?'Both eyes are in the ZIP. The preview shows the left eye.':'Camera matrices are included with every render.'
+ el('renderView').disabled=!validShot()
+ if(!validShot()){
+   el('shotEstimate').textContent='Check the frame range and spacing.'
+   el('shotSize').textContent=''
+   return
+ }
+ const data=shotData()
  el('shotEstimate').textContent='Estimating…'
- api('/jobs/'+sceneId()+'/render/estimate',shotData()).then(result=>{
+ api('/jobs/'+sceneId()+'/render/estimate',data).then(result=>{
    if(token!==shotToken)return
    renderEstimate=result.seconds
    updateEstimates()
  }).catch(()=>{if(token===shotToken)el('shotEstimate').textContent='Estimate unavailable'})
- const movie=el('motion').value!=='still'
- const size={proof:640,hd:1920,ultra:3840}[el('finish').value]
- const ratio=innerWidth/innerHeight
- const width=ratio>=1?size:2*Math.round(size*ratio/2)
- const height=ratio<=1?size:2*Math.round(size/ratio/2)
- el('lengthRow').hidden=!movie
- el('shotSize').textContent=width+' × '+height+' · '+(movie?24*el('seconds').value+' frames · 24 fps':'PNG')+' · '+({proof:8,hd:96,ultra:256}[el('finish').value])+' samples'
- el('shotHint').textContent='Uses the original Blender materials and lighting. '+(movie?'The camera moves from this view. Try a quick proof first.':'The image follows the shape of this window.')
- el('renderView').textContent=(active?'Queue ':'Render ')+(movie?'MP4':'PNG')
+ const size={proof:640,hd:1920,ultra:3840}[data.quality]
+ const width=data.ratio>=1?size:2*Math.round(size*data.ratio/2)
+ const height=data.ratio<=1?size:2*Math.round(size/data.ratio/2)
+ const count=data.last-data.first+1
+ el('shotSize').textContent=width+' × '+height+' · '+(count>1?count+' frames · 24 fps':'PNG')+(stereo?' · stereo':'')+' · '+({proof:8,hd:96,ultra:256}[data.quality])+' samples'
+ el('shotHint').textContent='Uses the original Blender materials and lighting. '+(movie?'Try a quick proof first.':'The image follows the shape of this window.')
+ renderLabel()
 }
-for(const id of ['motion','seconds','finish'])el(id).onchange=shotOptions
+function renderLabel(){
+ const movie=el('motion').value!=='still'&&+el('lastFrame').value>+el('firstFrame').value
+ el('renderView').textContent=(active?'Queue ':'Render ')+(movie?'MP4':'PNG')+(el('sequence').checked?' + ZIP':'')
+}
+for(const id of ['motion','finish','sequence','stereo'])el(id).onchange=shotOptions
+for(const id of ['firstFrame','lastFrame','baseline'])el(id).oninput=shotOptions
+el('seconds').onchange=()=>{
+ el('firstFrame').value=1
+ el('lastFrame').value=24*el('seconds').value
+ shotOptions()
+}
 window.addEventListener('resize',()=>{if(panel==='shotPanel')shotOptions()})
 function sceneId(){return current?.sourceScene?current.settings.source:selected}
 el('renderView').onclick=async()=>{
@@ -386,7 +479,7 @@ el('renderView').onclick=async()=>{
 function downloads(){
  const links=el('links')
  links.replaceChildren()
- for(const [path,label] of Object.entries({'movie.mp4':'Animation · MP4','render.png':'Blender render · PNG','view.glb':'3D model · GLB','scene.blend':'Blender project · BLEND','Camera/0000.png':'Preview · PNG'})){
+ for(const [path,label] of Object.entries({'sequence.zip':'Frames + cameras · ZIP','cameras.json':'Camera data · JSON','movie.mp4':'Animation · MP4','render.png':'Blender render · PNG','view.glb':'3D model · GLB','scene.blend':'Blender project · BLEND','Camera/0000.png':'Preview · PNG'})){
    const owner=current?.files.includes(path)?selected:current?.sourceScene?.files.includes(path)?sceneId():null
    if(!owner)continue
    const a=document.createElement('a')
@@ -595,8 +688,7 @@ async function select(id,restore=false,viewJob=false){
      try{job.sourceScene=await api('/jobs/'+job.settings.source)}catch{/* The output can outlive its source. */}
      if(token!==sequence)return
      const shot=job.settings.shot
-     el('motion').value=shot.motion
-     el('seconds').value=String(shot.frames===1?4:shot.frames/24)
+     setShot(shot)
      el('finish').value=shot.quality==='proof'?'hd':shot.quality
    }
    current=job

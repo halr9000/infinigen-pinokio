@@ -131,3 +131,17 @@ body:has(#movie:not([hidden])) #caption{display:none}
 }
 @media(max-width:340px){.modes button svg{display:none}}
 .starting .chrome{visibility:hidden}
+
+#cameraExport{margin:12px 0;font-size:13px}
+#cameraExport summary{cursor:pointer;padding:8px 0;color:#dce9df}
+#cameraExport p{margin:5px 0 10px}
+#shotSize{font-size:13px}
+.cameraRow{margin:8px 0}
+.cameraRow select,.cameraRow input{flex:1}
+#frameRange label{flex:1;min-width:0}
+#frameRange input,#baseline{width:74px}
+#shotPanel{scrollbar-gutter:stable}
+
+#renderView{position:sticky;bottom:0;box-shadow:0 0 0 5px #1b2222,0 12px 0 5px #1b2222}
+#shotPanel{scroll-padding-bottom:58px}
+#shotPanel input[type=number]{scroll-margin-bottom:55px}
