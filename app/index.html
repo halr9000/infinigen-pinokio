@@ -17,14 +17,15 @@
 </main>
 <header class="chrome">
   <div class="brand"><svg viewBox="0 0 40 36" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"><path d="M2 27 14 7l6 10L26 6l12 21H2Zm8 0 5-8 5 8m0 0 6-10 6 10"/></svg>Infinigen</div>
-  <div class="bar modes"><button id="still"><i data-lucide="image"></i>Render</button><button id="model"><i data-lucide="box"></i>3D</button></div>
+  <div class="bar modes"><button id="still"><i data-lucide="image"></i>Preview</button><button id="model"><i data-lucide="box"></i>3D</button></div>
   <div class="bar actions"><button data-panel="history" aria-label="History"><i data-lucide="history"></i></button><button data-panel="files" aria-label="Downloads"><i data-lucide="download"></i></button><button id="full" aria-label="Fullscreen · F"><i data-lucide="maximize"></i></button></div>
 </header>
 <div id="tools" class="chrome">
-  <button id="home" aria-label="Home · drag to orbit" hidden>
+  <div id="compass"><button id="home" aria-label="Home · drag to orbit" hidden>
     <svg viewBox="0 0 80 80"><g id="dial"><circle cx="40" cy="40" r="31" fill="none" stroke="currentColor" stroke-dasharray="1 3.06" stroke-width="4"/><path fill="var(--lime)" d="M40 0l5 10H35Z"/></g></svg>
     <i data-lucide="house"></i>
   </button>
+  <div id="faces" class="bar"></div></div>
   <div class="bar vertical">
     <button id="fit" aria-label="Fit to canvas · A"><i data-lucide="scan"></i></button>
     <button id="ortho" aria-label="Orthographic · O" hidden><i data-lucide="axis-3d"></i></button>
@@ -38,15 +39,14 @@
 <div id="caption" class="chrome"><strong id="title"></strong><span id="subtitle"></span></div>
 <div id="dock" class="bar chrome">
   <button data-panel="edit" id="editBtn"><i data-lucide="sliders-horizontal"></i><span id="preset">Alpine Lake</span><i data-lucide="chevron-up"></i></button>
-  <button id="dice" aria-label="Randomize seed"><i data-lucide="dices"></i></button>
-  <button data-panel="quality" id="qualityBtn" aria-label="Render settings"><i data-lucide="aperture"></i><span id="qualityName">Standard</span></button>
+  <button data-panel="quality" id="qualityBtn" aria-label="3D quality"><i data-lucide="aperture"></i><span id="qualityName">Standard</span></button>
   <button id="go"><i data-lucide="sparkles"></i><span>Generate</span></button>
 </div>
 <aside id="edit" class="panel lower" hidden>
   <h2>Scene settings</h2>
   <label>Category<select id="kind"></select></label>
   <label>Generator<select id="gen"></select></label>
-  <label>Seed<input type="number" id="seed" min="0" max="2147483647" required value="0"></label>
+  <div class="seed"><label for="seed">Seed</label><input type="number" id="seed" min="0" max="2147483647" required value="0"><button id="dice" aria-label="Randomize seed"><i data-lucide="dices"></i></button></div>
   <div id="princeton" hidden>
     <label>Population<select id="detail"><option value="light">Light</option><option value="full">Full recipe</option><option value="terrain">Terrain only</option></select></label>
     <label id="leafRow" hidden>Falling leaves<input id="leaves" type="checkbox"></label>
@@ -59,22 +59,20 @@
   </div>
   <div class="row"><button id="defaults">Reset preset</button><button id="apply" class="accent">Done</button></div>
 </aside>
+<aside id="guide" class="panel" hidden><svg viewBox="0 0 220 104" aria-hidden="true"></svg><strong></strong><p></p></aside>
 <aside id="quality" class="panel lower" hidden>
-  <h2>Render settings</h2>
-  <label>Cycles render<input id="render" type="checkbox" checked></label>
-  <label>Aspect ratio<select id="aspect"><option value="auto">Auto</option><option value="16:9">Wide · 16:9</option><option value="9:16">Portrait · 9:16</option><option value="1:1">Square · 1:1</option></select></label>
-  <output id="dimensions" aria-live="polite"></output>
-  <label>Quality<select id="level"><option value="draft">Draft · 512 px · 8 samples</option><option value="standard" selected>Standard · 1K · 32 samples</option><option value="fine">Fine · 2K · 96 samples</option></select></label>
-  <label>Device<select id="backend"><option>CPU</option></select></label>
-  <p>Every scene includes an interactive 3D model and a Blender file.</p>
+  <h2>3D quality</h2>
+  <label>Surface detail<select id="level"><option value="draft">Draft</option><option value="standard" selected>Standard</option><option value="fine">Fine</option></select></label>
+  <p id="estimate" aria-live="polite"></p>
+  <p id="detailHint"></p>
 </aside>
-<aside id="history" class="panel upper" hidden><h2>Creations</h2><div id="list"></div></aside>
+<aside id="history" class="panel upper" hidden><h2>Creations</h2><button id="clearQueue" hidden>Clear waiting jobs</button><div id="list"></div></aside>
 <aside id="files" class="panel upper" hidden><h2>Downloads</h2><div id="links"></div></aside>
 <aside id="help" class="panel upper" hidden>
   <h2>Controls</h2>
   <p>Left drag to orbit in 3D. Right drag or Shift + drag to pan. Scroll or pinch to zoom. Double-click a surface to focus.</p>
   <p>Click the compass to return home, or drag it to orbit. Press A to fit, O to switch projection and F for fullscreen.</p>
-  <p>Use the binoculars to cycle through wildlife. Indoor scenes, objects and materials use a clay model in 3D. Select Render to see their materials.</p>
+  <p>Use the binoculars to cycle through wildlife. Download the Blender file for the original procedural materials.</p>
   <p>Press Escape or double-click the canvas to leave fullscreen.</p>
 </aside>
 <section id="progress" role="status" hidden>

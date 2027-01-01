@@ -2,7 +2,7 @@
 
 **Testers welcome.** This unofficial Windows alpha lets you generate a room, inspect it in 3D and keep the editable Blender scene. Choose Princeton Nature for the original Desert and Forest pipelines or Studio terrain for six quick landscapes.
 
-In Pinokio, download `https://github.com/halr9000/infinigen-pinokio.git`, then choose **Install** and **Start**. Allow several GB for dependencies. Try a Draft render, reopen it from History and check the GLB. [Report a problem](https://github.com/halr9000/infinigen-pinokio/issues/new) with your OS, GPU, generator, seed, quality, expected result and a redacted log excerpt. Remove usernames, paths and secrets first.
+In Pinokio, download `https://github.com/halr9000/infinigen-pinokio.git`, then choose **Install** and **Start**. Allow several GB for dependencies. Try a Draft model, reopen it from History and check the GLB. [Report a problem](https://github.com/halr9000/infinigen-pinokio/issues/new) with your OS, GPU, generator, seed, quality, expected result and a redacted log excerpt. Remove usernames, paths and secrets first.
 
 Stop Studio before maintenance. **Update** pulls the current branch and reruns setup. **Reset dependencies** removes the Python environments, viewer dependencies and wildlife cache. Choose **Install** again to rebuild. Back up valuable work in `app/outputs` before maintenance.
 
@@ -20,18 +20,20 @@ Generate editable landscapes, rooms, objects and materials with [Princeton Infin
 
 1. Choose **Install** for a new installation or **Update** for an existing one. Choose **Start**, then **Open Web UI**.
 2. Click the preset name at the bottom. Choose a category and generator, adjust the seed or roll the dice for a new one. The sliders apply to the next generation.
-3. Open the aperture menu to select a render quality and device. Draft uses 512 px and 8 samples, Standard uses 1024 px and 32 samples, and Fine uses 2048 px and 96 samples. Turn off Cycles to go straight to 3D.
-4. Click **Generate**. The time estimate uses stage budgets, up to five comparable local runs and Cycles progress. The first wildlife run builds reusable meshes. Each job runs separately and the studio accepts one job at a time.
-5. The finished render replaces the progress display. Select **3D** to inspect the model. Use History to reopen a creation and restore its settings. Older jobs may need a one-time GLB export and may lack saved controls.
-6. Use Downloads to save the Blender scene, GLB, render, terrain data or logs. Jobs stay under app/outputs. Reset removes app/env and app/node_modules including cached wildlife and keeps your creations.
+3. Open the aperture menu for a time estimate. For smaller assets, Draft, Standard and Fine request 512, 1024 and 2048 pixel color maps. For Princeton Nature the setting also controls refinement. Studio terrain uses a fixed grid.
+4. Click **Generate**. To prepare another scene, change the settings and choose **Queue job**. Creations lists active and waiting jobs first. Cancel individual jobs or clear all waiting jobs. A restart interrupts unfinished work.
+5. Inspect the finished model in 3D. Hover over Home for six fixed views. Open Creations to restore a previous job's settings.
+6. Downloads includes the GLB, Blender scene and any available preview. Logs, settings and terrain data stay in the job folder under app/outputs.
 
 ## Viewer
 
-In Render settings, Auto uses 16:9 by default and 9:16 on portrait screens up to 720 CSS pixels wide. Rotate a phone before generating to change orientation, or select Wide, Portrait or Square explicitly. Quality sets the long edge. Standard gives 1024 × 576, 576 × 1024 or 1024 × 1024. The setting applies to new PNGs. Previous renders retain their original size. POST /jobs accepts aspect as "16:9" (default), "9:16" or "1:1".
+New UI jobs skip still rendering. The API supports optional PNGs with `render: true` and an aspect of `16:9`, `9:16` or `1:1`. The UI uses wide framing for desktop Nature generation and portrait framing on narrow portrait phones.
 
 Left drag to orbit, right drag or Shift + drag to pan, scroll or pinch to zoom. Double-click a surface to focus. Click the compass to return to the scene camera or drag it to orbit. The binoculars cycle between wildlife groups when present. Press A to fit, O for orthographic and F for fullscreen. Press Escape or double-click the canvas to leave fullscreen.
 
-The browser loads Three.js and Lucide locally. The GLB is a static view of the evaluated geometry. Studio terrain carries vertex colors. Princeton Nature uses a simplified clay model for browser navigation. Indoor scenes, objects and materials use a neutral clay preview because their procedural shaders do not translate reliably to glTF. Use Render for the finished appearance. Moving the viewer camera leaves the saved scene and its render unchanged.
+The browser loads Three.js and Lucide locally. The GLB is a static view. Small models use baked diffuse and emission colors. Larger models use vertex colors. Studio terrain keeps its biome colors. Failed bakes fall back to plain geometry. Existing models keep their previous appearance until regenerated. Use the Blender file for the original materials, lighting and procedural details.
+
+See the [3D milestone plan](docs/3d-plan.md).
 
 ## Princeton Nature on Windows
 
@@ -41,7 +43,7 @@ Open the preset menu, choose **Princeton Nature**, then **Desert** or **Forest**
 - **Full recipe** runs the biome with Princeton’s simple.gin settings. Falling leaves are optional. Some generators are disabled by that upstream preset, including creatures.
 - **Terrain only** runs the upstream no_assets.gin variant for landforms and materials.
 
-Allow several GB of free disk space. Full runs can take tens of minutes. The progress display estimates each stage from previous comparable jobs when available. Use the PNG for the camera view and scene.blend for detailed geometry. The GLB uses a coarser landscape and simplified plants to keep navigation responsive. Light Forest raises the preview camera above nearby foliage. The Blender file retains the original camera. Terrain generation uses the CPU. The device setting controls Cycles rendering.
+Allow several GB of free disk space. Full runs can take tens of minutes. An initial landscape appears during refinement when the coarse scene exports successfully. The final model uses fine terrain when available and simplifies dense vegetation. Large models can consume hundreds of megabytes. Light Forest raises the viewer camera above nearby foliage. Terrain generation uses the CPU.
 
 The API accepts `nature_desert` or `nature_forest` as the generator, `detail` of `light` (default), `full` or `terrain`, and an optional Boolean `leaves` for full population. Check `GET /catalog` for the Nature category and `GET /device` for `nature_ready`. The first Nature job builds missing components automatically.
 
@@ -62,7 +64,9 @@ On NVIDIA Windows and Linux systems the installer calls torch.js for PyTorch 2.7
 Use the address printed by Start in place of the example port.
 
 - GET /catalog lists available generator IDs. GET /device reports the default backend.
-- POST /jobs takes generator, seed (0–2147483647), render (boolean, default false), quality (draft, standard or fine) and backend (CPU or available CUDA). It returns HTTP 202 and an id or 409 when busy.
+- POST /jobs takes generator, seed (0–2147483647), render (boolean, default false), quality (draft, standard or fine) and backend (CPU or available CUDA). It returns HTTP 202 with an id and position. Zero means the job started immediately.
+- POST /estimate accepts the same settings and returns estimated seconds excluding queue time.
+- POST /jobs/<id>/cancel stops a running or waiting job. POST /queue/clear cancels all waiting jobs. GET /jobs includes queued IDs in submission order.
 - Terrain IDs include alpine_lake, forest_valley, island, karst_caves, mountain_range and sand_dunes. Optional integer inputs include relief (5–200), water (0–95), erosion (0–60), trees (0–100), birds (0–24) and herd (0–18). Set caves to true for volumetric carving.
 - GET /jobs lists history. GET /jobs/<id> returns state, settings, renderer, log, files and progress. Elapsed and remaining times are seconds. Remaining can be null while recalculating.
 - POST /jobs/<id>/view creates a missing GLB for an older saved scene. GET /files/<id>/<path> downloads a file from the result.

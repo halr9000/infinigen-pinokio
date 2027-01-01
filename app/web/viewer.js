@@ -152,8 +152,15 @@ export function zoom(factor){
   draw()
 }
 let drag
+for(const [name,axis] of Object.entries({Top:[0,1,.0001],Bottom:[0,-1,.0001],Left:[-1,0,0],Right:[1,0,0],Front:[0,0,1],Back:[0,0,-1]})){
+  const face=document.createElement('button')
+  face.textContent=name
+  face.onclick=()=>{if(root)framing(new V(...axis).normalize(),false)}
+  el('faces').append(face)
+}
 const widget=el('home')
 widget.onpointerdown=e=>{
+  widget.focus({preventScroll:true})
   if(!root||drag)return
   stop()
   widget.setPointerCapture(e.pointerId)
@@ -226,6 +233,16 @@ export async function load(url){
   if(root){scene.remove(root);release(root)}
   root=gltf.scene
   root.userData.url=url
+  // glTF's implicit material is fully metallic. Color-only meshes need diffuse light.
+  root.traverse(o=>{
+    if(!o.isMesh)return
+    for(const material of [].concat(o.material)){
+      if(gltf.parser.associations.get(material)?.materials===undefined){
+        material.metalness=0
+        material.side=T.DoubleSide
+      }
+    }
+  })
   batchTrees(root)
   scene.add(root)
   root.updateMatrixWorld(true)
@@ -233,14 +250,6 @@ export async function load(url){
   subjectIndex=0
   el('wild').hidden=!subjects.length
   const terrain=root.getObjectByName('Terrain')
-  if(!terrain){
-    const clay=new T.MeshStandardMaterial({color:0xc7c0ae,roughness:.87,side:T.DoubleSide})
-    root.traverse(o=>{
-      if(!o.isMesh)return
-      for(const m of [].concat(o.material))m.dispose()
-      o.material=clay
-    })
-  }
   box=new T.Box3().setFromObject(terrain||root)
   if(box.isEmpty())throw Error('This model contains no visible meshes.')
   center=box.getCenter(new V())

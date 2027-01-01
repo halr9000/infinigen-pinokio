@@ -1,4 +1,4 @@
-"""Make a bounded clay study of the native landscape for browser navigation."""
+"""Make a bounded study of the native landscape for browser navigation."""
 import bpy
 import fast_simplification
 import numpy as np
@@ -14,7 +14,7 @@ def make_study(scene, folder):
             col.hide_viewport = False
     bpy.context.view_layer.update()
     frame_forest(folder, scene)
-    terrain = scene.objects["OpaqueTerrain"]
+    terrain = scene.objects.get("OpaqueTerrain_fine") or scene.objects["OpaqueTerrain"]
     collection = bpy.data.collections.get("unique_assets")
     assets = [o for o in collection.all_objects if o.type == "MESH" and o.data.polygons
               and not o.hide_render] if collection else []
@@ -31,7 +31,10 @@ def make_study(scene, folder):
             v, f = fast_simplification.simplify(v.reshape(-1, 3), f.reshape(-1, 3), target_count=limit)
             if not len(f):
                 continue
+            original = mesh
             mesh = bpy.data.meshes.new("StudyMesh")
+            if original.materials:
+                mesh.materials.append(original.materials[0])
             mesh.from_pydata(v.tolist(), [], f.tolist())
             mesh.validate()
             mesh.update()

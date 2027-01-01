@@ -84,3 +84,20 @@ pre{overflow:auto;max-height:24dvh;font-size:11px;white-space:pre-wrap;overflow-
 @media(max-height:540px){#tools{flex-direction:row;top:76px;right:10px;transform:none}.vertical{flex-direction:row}#home{height:48px;width:48px}#caption{display:none}#dock{bottom:8px}#progress{max-height:55dvh;overflow:auto}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 .keys *{transition:none!important}
+
+.seed,.jobRow{display:flex;align-items:center;gap:6px}
+.seed label{flex:1}
+#seed{width:calc(55% - 40px)}
+#list .jobRow button+button{width:auto;color:#ffc3a6}
+#clearQueue,#estimate{color:var(--lime)}
+#compass{position:relative}
+#faces{display:grid;grid-template-columns:1fr 1fr;position:absolute;right:100%;top:0;opacity:0;visibility:hidden;transform:translateX(5px);transition:opacity .14s,transform .14s}
+#compass:hover #faces,#compass:focus-within #faces{opacity:1;visibility:visible;transform:none}
+#faces button{min-width:66px}
+#guide{bottom:94px;left:calc(50% + 92px);width:245px;max-height:calc(100dvh - 110px)}
+#guide svg{display:block;width:100%;height:auto;margin-bottom:12px;background:#122328;border-radius:12px}
+#guide p{margin-bottom:0}
+@media(min-width:721px){#edit,#quality{left:calc(50% - 280px)}}
+@media(max-width:720px){#guide{position:static;padding:10px;width:100%;max-height:155px;box-shadow:none}#guide svg{float:left;width:37%;margin:0 10px 4px 0}#guide p{margin:4px}}
+@media(prefers-reduced-motion:reduce){#faces{transition:none}}
+#progress.overModel{top:auto;bottom:96px;transform:translateX(-50%)}

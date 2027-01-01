@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import psutil
 import sys
 import threading
 import traceback
@@ -35,6 +36,40 @@ for entry in json.loads(manifest.read_text(encoding="utf8")):
         catalog.setdefault(category, []).append(name)
 
 lock = threading.Lock()
+waiting = []
+cancelled = threading.Event()
+
+
+class Cancelled(Exception):
+    pass
+
+
+def execute(command, *, timeout=None, check=False, **kwargs):
+    if cancelled.is_set():
+        raise Cancelled
+    with psutil.Popen(command, **kwargs) as child:
+        start = time.monotonic()
+        while child.poll() is None:
+            if cancelled.wait(.2) or (timeout and time.monotonic()-start >= timeout):
+                try:
+                    processes = child.children(recursive=True)
+                except psutil.NoSuchProcess:
+                    processes = []
+                for process in [*reversed(processes), child]:
+                    try:
+                        process.kill()
+                    except psutil.NoSuchProcess:
+                        pass
+                child.wait()
+                psutil.wait_procs(processes, timeout=5)
+                if cancelled.is_set():
+                    raise Cancelled
+                raise subprocess.TimeoutExpired(command, timeout)
+        result = subprocess.CompletedProcess(command, child.returncode)
+        if check:
+            result.check_returncode()
+        return result
+
 active = None
 progress = {}
 qualities = {"draft": (512,8), "standard": (1024,32), "fine": (2048,96)}
@@ -60,11 +95,14 @@ def plan(settings):
     native = name in nature.RECIPES
     if native:
         stages = nature.stages(settings)
+        fine = stages.pop(nature.FINE)
+        stages["Preparing landscape preview"] = 6
+        stages[nature.FINE] = fine
     elif terrain:
         stages["Generating scene"] = 5 + 8*settings["caves"] + settings["trees"]/25
     else:
         stages["Generating scene"] = 150 if name.startswith("house") else 40 if "room" in name else 9
-    stages["Preparing 3D view"] = 15 if native else 4 if terrain else 12
+    stages["Preparing 3D view"] = 60 if native else 4 if terrain else {"draft":12, "standard":22, "fine":45}[settings["quality"]]
     if settings["render"]:
         base = 10 if native else 6 if terrain else 16
         stages["Rendering"] = base * {"draft":1,"standard":3,"fine":18}[settings["quality"]] * (4 if settings["backend"]=="CPU" else 1)
@@ -131,7 +169,7 @@ def device():
 def preview(folder, log, backend, quality, aspect):
     exe = python_gpu if backend == "CUDA" else sys.executable
     try:
-        result = subprocess.run([exe, "-u", "preview.py", folder, backend, *map(str,qualities[quality]), aspect], cwd=root,
+        result = execute([exe, "-u", "preview.py", folder, backend, *map(str,qualities[quality]), aspect], cwd=root,
                                 stdout=log, stderr=subprocess.STDOUT,
                                 timeout={"draft":180,"standard":600,"fine":2400}[quality] if backend == "CUDA" else None)
         image = folder / "Camera" / "0000.png"
@@ -155,6 +193,7 @@ def run(folder, args, settings, view_only=False):
             commands = {"Preparing 3D view": ["export_view.py", folder]}
             if settings.get("generator") in nature.RECIPES:
                 commands.update(args)
+                commands["Preparing landscape preview"] = ["export_view.py", folder/"coarse"]
             elif not view_only:
                 engine = ["terrain.py"] if settings["generator"] in terrain_defaults else ["-m", "infinigen2.generate"]
                 commands.update({
@@ -167,18 +206,40 @@ def run(folder, args, settings, view_only=False):
                     progress.update(stage=stage,since=time.monotonic())
                 if stage == "Rendering":
                     backend = settings["backend"]
-                    used = preview(folder, log, backend, settings["quality"], settings["aspect"])
-                    (folder / "renderer.txt").write_text(used if used == backend else "CPU fallback")
+                    try:
+                        used = preview(folder, log, backend, settings["quality"], settings["aspect"])
+                        (folder / "renderer.txt").write_text(used if used == backend else "CPU fallback")
+                    except Cancelled:
+                        raise
+                    except Exception:
+                        if not (folder/"view.glb").is_file():
+                            raise
+                        log.write(b"Optional preview failed. 3D is available.\n")
+                        log.write(traceback.format_exc().encode())
                 else:
                     command = commands[stage]
                     log.write(f"\n--- {stage} ---\n".encode())
                     log.flush()
-                    subprocess.run([sys.executable,"-u",*command],cwd=root,stdout=log,
-                                   stderr=subprocess.STDOUT,env=dict(os.environ,PYTHONUTF8="1"),check=True)
+                    def worker(*extra):
+                        execute([sys.executable, "-u", *command, *extra], cwd=root, stdout=log,
+                                stderr=subprocess.STDOUT, env=dict(os.environ,PYTHONUTF8="1"), check=True)
+                    try:
+                        worker()
+                    except subprocess.CalledProcessError:
+                        if stage == "Preparing landscape preview":
+                            log.write(b"Landscape preview unavailable. Continuing.\n")
+                        elif stage == "Preparing 3D view":
+                            log.write(b"Color export failed. Retrying geometry only.\n")
+                            log.flush()
+                            worker("--plain")
+                        else:
+                            raise
                 timing[stage] = time.monotonic()-progress["since"]
         if not view_only:
             (folder/"timing.json").write_text(json.dumps(timing))
         state = "Complete"
+    except Cancelled:
+        state = "Cancelled"
     except Exception:
         with (folder / ("view.log" if view_only else "run.log")).open("a") as log:
             traceback.print_exc(file=log)
@@ -186,12 +247,17 @@ def run(folder, args, settings, view_only=False):
     finally:
         with lock:
             active = None
+            if cancelled.is_set():
+                state = "Cancelled"
             (folder / ("view-status.txt" if view_only else "status.txt")).write_text(state)
+            if waiting:
+                launch(*waiting.pop(0))
 
 
 def launch(folder, args, settings, view_only=False):
     global active
     stages = {"Preparing 3D view":12} if view_only else plan(settings)
+    cancelled.clear()
     active = folder.name
     progress.update(start=time.monotonic(),since=time.monotonic(),stages=stages,
                     stage=next(iter(stages)),view_only=view_only,percent=0)
@@ -221,6 +287,7 @@ def generators():
     return catalog
 
 
+@app.post("/estimate")
 @app.post("/jobs")
 def submit():
     global active
@@ -263,9 +330,9 @@ def submit():
             settings[key]=v
         if type(relief) is not int or not 5 <= relief <= 200 or type(water) is not int or not 0 <= water <= 95:
             abort(400)
+    if request.path == "/estimate":
+        return {"seconds":round(sum(plan(settings).values()))}
     with lock:
-        if active:
-            return {"error": "Generation in progress", "id": active}, 409
         job = datetime.now().strftime("%Y%m%d-%H%M%S-%f") + f"-{name}-{seed}"
         folder = outputs / job
         folder.mkdir()
@@ -278,13 +345,41 @@ def submit():
             args += ["--seed", str(seed), "--output", str(folder), "--save_blend"]
         (folder / "args.json").write_text(json.dumps(args))
         (folder/"settings.json").write_text(json.dumps(settings,indent=2))
-        launch(folder,args,settings)
-    return {"id": job}, 202
+        if active:
+            waiting.append((folder,args,settings))
+        else:
+            launch(folder,args,settings)
+        return {"id": job, "position":len(waiting)}, 202
+
+
+@app.post("/jobs/<job>/cancel")
+def cancel(job):
+    with lock:
+        if job == active:
+            cancelled.set()
+            return {"state":"Stopping"}, 202
+        for item in waiting:
+            if item[0].name == job:
+                (item[0]/"status.txt").write_text("Cancelled")
+                waiting.remove(item)
+                return {"state":"Cancelled"}
+        abort(409)
+
+
+@app.post("/queue/clear")
+def clear_queue():
+    with lock:
+        count = len(waiting)
+        for folder, _, _ in waiting:
+            (folder/"status.txt").write_text("Cancelled")
+        waiting.clear()
+        return {"cleared":count}
 
 
 @app.get("/jobs")
 def history():
-    return {"active": active, "jobs": sorted([p.parent.name for p in outputs.glob("*/args.json")], reverse=True)}
+    with lock:
+        return {"active": active, "queued":[p.name for p,_,_ in waiting], "jobs": sorted([p.parent.name for p in outputs.glob("*/args.json")], reverse=True)}
 
 
 @app.get("/jobs/<job>")
@@ -294,7 +389,7 @@ def status(job):
         abort(404)
     with lock:
         marker = folder / "status.txt"
-        state = "Running" if active == job else marker.read_text() if marker.exists() else "Interrupted"
+        state = "Running" if active == job else "Queued" if any(p.name==job for p,_,_ in waiting) else marker.read_text() if marker.exists() else "Interrupted"
     log = folder / ("view.log" if (folder/"view.log").exists() else "run.log")
     tail = ""
     if log.exists():
@@ -313,7 +408,7 @@ def status(job):
                  "settings.json", "run.log", "view.log", "polycounts.txt", "timing.json", "args.json")]
     else:
         files = folder.rglob("*")
-    return {"state": state, "progress":details, "settings":settings,
+    return {"state": state, "progress":details, "landscape":(folder/"coarse/view.glb").is_file(), "settings":settings,
             "renderer": renderer.read_text() if renderer.exists() else None,
             "log": tail, "files": [p.relative_to(folder).as_posix()
             for p in files if p.is_file()]}

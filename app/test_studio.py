@@ -14,7 +14,7 @@ class StudioTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.folder = Path(self.tmp.name)
         self.client = server.app.test_client()
-        for key, val in (("outputs",self.folder), ("active",None), ("progress",{})):
+        for key, val in (("outputs",self.folder), ("active",None), ("progress",{}), ("waiting",[])):
             p = patch.object(server,key,val)
             p.start()
             self.addCleanup(p.stop)
@@ -26,7 +26,29 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(r.status_code,400,k)
         self.assertFalse(list(self.folder.iterdir()))
 
-    def test_progress_and_backpressure(self):
+    def test_optional_preview_failure_keeps_model(self):
+        with patch.object(server.threading.Thread,"start"):
+            job = self.client.post("/jobs",json={"generator":"tv_setup_rand","seed":913467,"render":True}).json["id"]
+        folder = self.folder/job
+        settings = json.loads((folder/"settings.json").read_text())
+        (folder/"view.glb").write_bytes(b"glTF")
+        with patch.object(server,"execute"), patch.object(server,"preview",side_effect=RuntimeError("preview failure")):
+            server.run(folder, [], settings)
+        result = self.client.get("/jobs/"+job).json
+        self.assertEqual(result["state"],"Complete")
+        self.assertIn("Optional preview failed",result["log"])
+
+    def test_running_cancel_then_next_job(self):
+        with patch.object(server.threading.Thread,"start"):
+            one, two = [self.client.post("/jobs",json={"generator":"island","seed":i}).json["id"] for i in (1,2)]
+            self.assertEqual(self.client.post("/jobs/"+one+"/cancel").status_code,202)
+            server.run(self.folder/one, [], {"generator":"island"})
+            self.assertEqual(self.client.get("/jobs/"+one).json["state"],"Cancelled")
+            self.assertEqual(server.active,two)
+            self.assertFalse(server.cancelled.is_set())
+            self.assertEqual(self.client.get("/jobs/"+two).json["settings"]["seed"],2)
+
+    def test_progress_and_queue(self):
         with patch.object(server.threading.Thread,"start"):
             r = self.client.post("/jobs",json={"generator":"karst_caves","render":True,"quality":"fine"})
             self.assertEqual(r.status_code,202)
@@ -35,7 +57,16 @@ class StudioTests(unittest.TestCase):
             self.assertTrue(status["settings"]["caves"])
             self.assertEqual(status["settings"]["aspect"],"16:9")
             self.assertGreater(status["progress"]["remaining"],0)
-            self.assertEqual(self.client.post("/jobs",json={"generator":"island"}).status_code,409)
+            config = {"generator":"island"}
+            self.assertGreater(self.client.post("/estimate",json=config).json["seconds"],0)
+            pending = [self.client.post("/jobs",json=config).json["id"] for _ in range(2)]
+            self.assertEqual(self.client.get("/jobs").json["queued"],pending)
+            self.assertEqual(self.client.get("/jobs/"+pending[0]).json["state"],"Queued")
+            self.client.post("/jobs/"+pending[0]+"/cancel")
+            self.assertEqual(self.client.post("/queue/clear").json["cleared"],1)
+            self.assertEqual(self.client.get("/jobs").json["active"],job)
+            for item in pending:
+                self.assertEqual(self.client.get("/jobs/"+item).json["state"],"Cancelled")
             server.progress.update(stage="Rendering",since=server.time.monotonic())
             (self.folder/job/"run.log").write_text("Sample 10/96 Remaining:01:08.50")
             p = self.client.get("/jobs/"+job).json["progress"]
