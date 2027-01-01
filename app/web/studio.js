@@ -53,6 +53,7 @@ function toggle(name){
  el(name).hidden=false
  document.querySelector('[data-panel="'+name+'"]').setAttribute('aria-expanded','true')
  if(name==='history')history()
+ if(name==='shotPanel')shotOptions()
  if(name==='quality'){quality();explain(el('level'))}
  if(name==='edit')explain(el('gen'))
  if(name==='files')downloads()
@@ -200,8 +201,10 @@ function loadSettings(settings){
  el('seed').value=settings.seed
  if(settings.quality)el('level').value=settings.quality
 }
+let estimates={},queueTimer,renderEstimate=0,sceneEstimate=0,shotToken=0
 let estimateToken=0
 async function quality(){
+ sceneEstimate=0
  const token=++estimateToken
  const level=el('level').value
  el('qualityName').textContent=el('kind').value==='Terrain'?'Estimate':title(level)
@@ -213,8 +216,8 @@ async function quality(){
  try{
    const result=await api('/estimate',configuration())
    if(token===estimateToken){
-     const duration=result.seconds<60?result.seconds+' sec':Math.ceil(result.seconds/60)+' min'
-     el('estimate').textContent='About '+duration+' to generate · excludes queue time'
+     sceneEstimate=result.seconds
+     updateEstimates()
    }
  }catch{if(token===estimateToken)el('estimate').textContent='Estimate unavailable'}
 }
@@ -228,12 +231,53 @@ el('dice').onclick=()=>{
  el('seed').value=crypto.getRandomValues(new Uint32Array(1))[0]%1000000
  notify('Seed '+el('seed').value)
 }
+function duration(seconds){
+ if(seconds==null)return 'estimating…'
+ if(seconds<60)return Math.max(1,Math.ceil(seconds))+' sec'
+ const min=Math.ceil(seconds/60)
+ return min<60?min+' min':Math.floor(min/60)+' h '+min%60+' min'
+}
+function totalWait(ids){
+ return ids.some(id=>estimates[id]==null)?null:ids.reduce((n,id)=>n+estimates[id],0)
+}
+function updateEstimates(){
+ const ahead=active?totalWait([active,...queued]):0
+ const wait=!active?'':ahead==null?' · queue time pending':' + '+duration(ahead)+' in queue'
+ if(panel==='shotPanel'&&renderEstimate)el('shotEstimate').textContent='About '+duration(renderEstimate)+' to render'+wait
+ if(panel==='quality'&&sceneEstimate)el('estimate').textContent='About '+duration(sceneEstimate)+' to generate'+wait
+}
+el('queueBadge').onclick=()=>toggle('history')
+async function watchQueue(){
+ try{
+   const info=await api('/jobs')
+   syncJobs(info)
+   controls()
+   if(!active)notify('Queue finished. Open History for results.')
+ }catch{queueTimer=setTimeout(watchQueue,2500)}
+}
 function syncJobs(info){
  const changed=active!==info.active||String(queued)!==String(info.queued||[])
  jobs=info.jobs
  active=info.active
  queued=info.queued||[]
+ estimates=info.estimates||{}
+ const badge=el('queueBadge')
+ if(panel==='shotPanel')el('renderView').textContent=(active?'Queue ':'Render ')+(el('motion').value==='still'?'PNG':'MP4')
+ badge.hidden=!active||selected===active&&queued.length===0
+ if(active){
+   const total=totalWait([active,...queued])
+   badge.textContent=(info.progress?.percent||0)+'% · '+title(names(active))+(queued.length?' + '+queued.length+' queued':'')+' · '+(total==null?'Estimating…':'~'+duration(total)+' left')
+ }
+ updateEstimates()
+ clearTimeout(queueTimer)
+ if(active)queueTimer=setTimeout(watchQueue,1600)
  if(changed&&panel==='history')history()
+ else if(panel==='history'){
+   for(const item of $('#list [data-eta]')){
+     const seconds=estimates[item.dataset.eta]
+     item.textContent=seconds==null?'':' · ~'+duration(seconds)
+   }
+ }
 }
 async function changeQueue(path){
  await api(path,{})
@@ -261,10 +305,15 @@ function history(){
      queue=queue.then(async()=>{
        if(!b.isConnected||panel!=='history')return
        const job=await api('/jobs/'+id)
-       if(job.files.includes('Camera/0000.png')){
-         img.src=file(id,'Camera/0000.png')
+       const thumbnail=['Camera/0000.png','render.png'].find(path=>job.files.includes(path))
+       if(thumbnail){
+         img.src=file(id,thumbnail)
          await img.decode()
        }else img.remove()
+       if(job.settings?.shot){
+         const shot=job.settings.shot
+         span.firstChild.nodeValue=title(shot.motion)+' · '+title(shot.quality)
+       }
        if(job.state!=='Complete'&&id!==active&&!queued.includes(id))sub.textContent+=' · '+job.state
      }).catch(()=>img.remove())
    }
@@ -273,6 +322,12 @@ function history(){
    sub.textContent='Seed '+id.split('-').at(-1)+' · '+id.slice(4,6)+'/'+id.slice(6,8)+' '+id.slice(9,11)+':'+id.slice(11,13)
    if(id===active)sub.textContent+=' · Running'
    else if(queued.includes(id))sub.textContent+=' · Queued #'+(queued.indexOf(id)+1)
+   if(id===active||queued.includes(id)){
+     const eta=document.createElement('span')
+     eta.dataset.eta=id
+     eta.textContent=estimates[id]==null?'':' · ~'+duration(estimates[id])
+     sub.append(eta)
+   }
    span.append(sub)
    b.append(img,span)
    b.setAttribute('aria-pressed',String(id===selected))
@@ -291,14 +346,52 @@ function history(){
  }
  if(!jobs.length)list.textContent='Your scenes will appear here.'
 }
+function shotData(){
+ return {...view.snapshot(),motion:el('motion').value,quality:el('finish').value,seconds:+el('seconds').value}
+}
+function shotOptions(){
+ const token=++shotToken
+ renderEstimate=0
+ el('shotEstimate').textContent='Estimating…'
+ api('/jobs/'+sceneId()+'/render/estimate',shotData()).then(result=>{
+   if(token!==shotToken)return
+   renderEstimate=result.seconds
+   updateEstimates()
+ }).catch(()=>{if(token===shotToken)el('shotEstimate').textContent='Estimate unavailable'})
+ const movie=el('motion').value!=='still'
+ const size={proof:640,hd:1920,ultra:3840}[el('finish').value]
+ const ratio=innerWidth/innerHeight
+ const width=ratio>=1?size:2*Math.round(size*ratio/2)
+ const height=ratio<=1?size:2*Math.round(size/ratio/2)
+ el('lengthRow').hidden=!movie
+ el('shotSize').textContent=width+' × '+height+' · '+(movie?24*el('seconds').value+' frames · 24 fps':'PNG')+' · '+({proof:8,hd:96,ultra:256}[el('finish').value])+' samples'
+ el('shotHint').textContent='Uses the original Blender materials and lighting. '+(movie?'The camera moves from this view. Try a quick proof first.':'The image follows the shape of this window.')
+ el('renderView').textContent=(active?'Queue ':'Render ')+(movie?'MP4':'PNG')
+}
+for(const id of ['motion','seconds','finish'])el(id).onchange=shotOptions
+window.addEventListener('resize',()=>{if(panel==='shotPanel')shotOptions()})
+function sceneId(){return current?.sourceScene?current.settings.source:selected}
+el('renderView').onclick=async()=>{
+ const button=el('renderView')
+ button.disabled=true
+ try{
+   const data=shotData()
+   const result=await api('/jobs/'+sceneId()+'/render',data)
+   close()
+   syncJobs(await api('/jobs'))
+   controls()
+   notify(result.position?'Queued · '+result.position+' ahead':'Rendering in the background')
+ }catch(e){fail(e)}finally{button.disabled=false}
+}
 function downloads(){
  const links=el('links')
  links.replaceChildren()
- for(const [path,label] of Object.entries({'view.glb':'3D model · GLB','scene.blend':'Blender project · BLEND','Camera/0000.png':'Preview · PNG'})){
-   if(!current?.files.includes(path))continue
+ for(const [path,label] of Object.entries({'movie.mp4':'Animation · MP4','render.png':'Blender render · PNG','view.glb':'3D model · GLB','scene.blend':'Blender project · BLEND','Camera/0000.png':'Preview · PNG'})){
+   const owner=current?.files.includes(path)?selected:current?.sourceScene?.files.includes(path)?sceneId():null
+   if(!owner)continue
    const a=document.createElement('a')
    a.textContent=label
-   a.href=file(selected,path)
+   a.href=file(owner,path)
    a.download=title(names(selected))+'-'+selected.split('-').at(-1)+'-'+path.split('/').at(-1)
    links.append(a)
  }
@@ -339,63 +432,96 @@ picture.onpointermove=e=>{
 }
 picture.onlostpointercapture=e=>points.delete(e.pointerId)
 picture.oncontextmenu=e=>e.preventDefault()
+let transition=0
 function controls(){
+ const scene=current?.sourceScene||current
+ const ready=scene?.state==='Complete'&&scene.files.includes('view.glb')
  const is3d=mode==='model'
+ const hasPreview=current?.files.some(f=>['Camera/0000.png','render.png','movie.mp4'].includes(f))
  if(!is3d)el('wild').hidden=true
- for(const id of ['home','sky','ortho'])el(id).hidden=!is3d
- el('still').disabled=!current?.files.includes('Camera/0000.png')||current.state==='Running'
- el('model').disabled=!current?.files.includes('scene.blend')||current.state==='Running'
+ for(const id of ['home','sky','ortho','compass'])el(id).hidden=!is3d
+ el('still').disabled=!hasPreview
+ el('still').querySelector('span').textContent=current?.files.includes('movie.mp4')?'Video':'Preview'
+ el('model').disabled=!scene?.files.includes('scene.blend')||scene.state==='Running'
  el('model').setAttribute('aria-pressed',String(is3d))
  el('still').setAttribute('aria-pressed',String(!is3d))
- el('compass').hidden=!is3d
- document.querySelector('.modes').hidden=el('still').disabled
+ el('shoot').hidden=!ready
+ el('shoot').disabled=!is3d||el('viewport').hidden||el('viewport').classList.contains('loading')
+ document.querySelector('.modes').hidden=!hasPreview||el('model').disabled
  el('go').disabled=false
  el('go').querySelector('span').textContent=active?'Queue job':'Generate'
- el('tools').hidden=!current||['Running','Queued','Cancelled'].includes(current.state)||!current.files.includes('scene.blend')
+ el('tools').hidden=!current||['Running','Queued','Cancelled'].includes(current.state)||!scene.files.includes('scene.blend')||mode==='movie'
 }
 async function display(target){
- const id=selected
  if(!current)return
+ const ticket=++transition
+ const scene=current.sourceScene||current
+ const viewport=el('viewport'),movie=el('movie')
  if(!['edit','quality','history'].includes(panel))close()
  view.cancel()
- mode=target
- controls()
- const is3d=target==='model'
- if(is3d&&!current.files.includes('view.glb')){
-   forceView=true
-   try{await api('/jobs/'+id+'/view',{});await select(id,false,true)}
-   catch(e){forceView=false;throw e}
-   return
- }
- picture.hidden=is3d
- el('viewport').hidden=!is3d
- el('progress').hidden=true
- el('empty').hidden=true
- if(is3d){
+ el('progress').hidden=el('empty').hidden=true
+ if(target==='model'){
+   if(!scene.files.includes('view.glb')){
+     const id=sceneId()
+     forceView=true
+     try{await api('/jobs/'+id+'/view',{});await select(id,false,true)}
+     catch(e){forceView=false;throw e}
+     return
+   }
+   viewport.classList.add('loading')
+   viewport.hidden=false
+   el('shoot').disabled=true
    notify('Loading 3D model…')
+   clearTimeout(notifier)
    try{
-     await view.load(file(id,'view.glb'))
-     if(id===selected&&mode==='model'){el('notice').hidden=true;reveal(el('viewport'))}
-   }catch(e){
-     if(id===selected&&mode==='model'){
-       if(!el('still').disabled)await display('render')
-       notify('3D unavailable. Check WebGL or download the GLB.')
-       console.error(e)
+     await view.load(file(sceneId(),'view.glb'))
+     if(ticket!==transition)return
+     if(current.sourceScene&&!current.cameraRestored){
+       view.restoreShot(current.settings.shot)
+       current.cameraRestored=true
      }
+     await new Promise(requestAnimationFrame)
+     if(ticket!==transition)return
+     el('notice').hidden=true
+     viewport.classList.remove('loading')
+     movie.pause()
+     movie.hidden=picture.hidden=true
+     reveal(viewport)
+   }catch(e){
+     if(ticket!==transition)return
+     viewport.hidden=true
+     viewport.classList.remove('loading')
+     if(!el('still').disabled)await display('render')
+     notify('3D unavailable. Check WebGL or download the GLB.')
+     console.error(e)
+     return
    }
  }else{
-   const url=file(id,'Camera/0000.png')
-   picture.src=url
-   fit(false)
-   await picture.decode()
-   if(id!==selected||mode!=='render')return
-   el('ambient').style.backgroundImage='url("'+url+'")'
-   reveal(picture)
+   viewport.classList.remove('loading')
+   el('notice').hidden=true
+   if(current.files.includes('movie.mp4')){
+     target='movie'
+     movie.src=file(selected,'movie.mp4')
+     movie.hidden=false
+     movie.play().catch(()=>{})
+   }else{
+     const url=file(selected,current.settings?.shot?'render.png':'Camera/0000.png')
+     picture.src=url
+     await picture.decode()
+     if(ticket!==transition)return
+     picture.hidden=false
+     el('ambient').style.backgroundImage='url("'+url+'")'
+     reveal(picture)
+   }
+   viewport.hidden=true
  }
+ mode=target
+ if(mode==='render')fit(false)
+ controls()
  awake()
 }
-el('model').onclick=()=>display('model').catch(fail)
-el('still').onclick=()=>display('render').catch(fail)
+el('model').onclick=()=>{if(mode!=='model'&&!el('viewport').classList.contains('loading'))display('model').catch(fail)}
+el('still').onclick=()=>{if(mode==='model'||el('viewport').classList.contains('loading'))display('render').catch(fail)}
 el('fit').onclick=e=>fit(e.detail!==0)
 el('ortho').onclick=view.projection
 el('sky').onclick=view.toggleSky
@@ -454,23 +580,40 @@ async function select(id,restore=false,viewJob=false){
  clearTimeout(poll)
  if(!viewJob)forceView=false
  selected=id
+ el('notice').hidden=true
+ transition++
+ el('viewport').classList.remove('loading')
+ el('shoot').hidden=true
+ el('movie').pause()
+ el('movie').hidden=true
  view.cancel()
  el('empty').hidden=el('viewport').hidden=picture.hidden=el('progress').hidden=true
  const refresh=async()=>{
    const [info,job]=await Promise.all([api('/jobs'),api('/jobs/'+id)])
    if(token!==sequence)return
+   if(job.settings?.source&&job.state==='Complete'){
+     try{job.sourceScene=await api('/jobs/'+job.settings.source)}catch{/* The output can outlive its source. */}
+     if(token!==sequence)return
+     const shot=job.settings.shot
+     el('motion').value=shot.motion
+     el('seconds').value=String(shot.frames===1?4:shot.frames/24)
+     el('finish').value=shot.quality==='proof'?'hd':shot.quality
+   }
    current=job
    syncJobs(info)
    if(restore){
-     loadSettings(job.settings||{generator:names(id),seed:Number(id.split('-').at(-1))})
+     loadSettings(job.sourceScene?.settings||job.settings||{generator:names(id),seed:Number(id.split('-').at(-1))})
      quality()
      restore=false
    }
    controls()
    if(job.settings?.detail&&job.state==='Complete')el('buildHint').hidden=true
    if(panel==='files')downloads()
-   el('title').textContent=title(names(id))
+   el('title').textContent=title(names(sceneId()))
    el('subtitle').textContent=['Seed '+id.split('-').at(-1),job.settings?.quality?title(job.settings.quality):null].filter(Boolean).join('  ·  ')
+   const shot=job.settings?.shot
+   if(shot)el('subtitle').textContent=title(shot.motion)+' · '+shot.width+' × '+shot.height+' · '+title(shot.quality)
+   body.classList.remove('starting')
    if(job.state==='Running'||job.state==='Queued'){
      track(job)
      if(job.landscape){
@@ -482,7 +625,11 @@ async function select(id,restore=false,viewJob=false){
          view.load(file(id,'coarse/view.glb')).catch(()=>{if(token===sequence)el('progress').classList.remove('overModel')})
        }
      }
-     if(job.state==='Queued')el('elapsed').textContent='Waiting · '+(queued.indexOf(id)+1)+' in line'
+     if(job.state==='Queued'){
+       el('elapsed').textContent='Waiting · '+(queued.indexOf(id)+1)+' in line'
+       const wait=totalWait([active,...queued.slice(0,queued.indexOf(id))])
+       el('eta').textContent=wait==null?'Estimating…':'Starts in ~'+duration(wait)
+     }
      schedule(token,refresh)
      return
    }
@@ -493,21 +640,13 @@ async function select(id,restore=false,viewJob=false){
      track({...job,state:'3D export failed'})
    }else if(job.state!=='Complete'&&!requested){
      track(job)
+   }else if(shot&&(job.files.includes('movie.mp4')||job.files.includes('render.png'))){
+     await display('render')
    }else if(requested||job.files.includes('view.glb')||!job.files.includes('Camera/0000.png')){
      if(job.files.includes('view.glb')||job.files.includes('scene.blend'))await display('model')
      else track({...job,state:'No model available'})
    }else await display('render')
-   if(active){
-     const watch=async()=>{
-       const info=await api('/jobs')
-       if(token!==sequence)return
-       syncJobs(info)
-       controls()
-       if(active)schedule(token,watch)
-       else notify('Generation finished. Open History to view it.')
-     }
-     schedule(token,watch)
-   }
+
  }
  await refresh()
 }
@@ -522,10 +661,10 @@ el('go').onclick=async()=>{
  const config=configuration()
  try{
    const job=await api('/jobs',config)
-   if(job.position>0&&selected===active){
+   if(job.position>0||current?.state==='Complete'&&mode==='model'){
      syncJobs(await api('/jobs'))
      controls()
-     notify('Queued · '+job.position+' waiting')
+     notify(job.position?'Queued · '+job.position+' ahead':'Generating in the background')
    }else await select(job.id)
  }catch(e){el('go').disabled=false;fail(e)}
 }
@@ -556,4 +695,4 @@ async function init(){
  if(active||jobs.length)await select(active||jobs[0],true)
  else{el('empty').hidden=false;toggle('edit')}
 }
-init().catch(fail)
+init().catch(fail).finally(()=>body.classList.remove('starting'))

@@ -2,6 +2,8 @@ import json
 import os
 import subprocess
 import psutil
+import tempfile
+import shots
 import sys
 import threading
 import traceback
@@ -85,6 +87,17 @@ def vendor(name):
 
 
 def plan(settings):
+    if "shot" in settings:
+        shot = settings["shot"]
+        seconds = {"proof":2,"hd":15,"ultra":90}[shot["quality"]]
+        for path in sorted(outputs.glob("*/render-time.json"), reverse=True)[:60]:
+            try:
+                previous = json.loads(path.read_text())
+                if all(previous[k]==settings[k] for k in ("source","backend")) and previous["quality"]==shot["quality"]:
+                    return {"Blender render":5+previous["per_frame"]*shot["frames"]}
+            except (ValueError, KeyError, OSError):
+                continue
+        return {"Blender render": 5+seconds*shot["frames"]*(5 if settings["backend"]=="CPU" else 1)}
     name = settings["generator"]
     terrain = name in terrain_defaults
     stages = {}
@@ -149,6 +162,25 @@ def current_progress(tail):
             label = "Rendering on CPU"
         if times and samples and samples[-1][0] != samples[-1][1]:
             estimate = spent + sum(float(v)*60**i for i,v in enumerate(reversed(times[-1].split(":")))) + 2
+    if stage == "Blender render":
+        frames = progress["frames"]
+        marker = outputs/active/"frames.txt"
+        done_frames = int(marker.read_text() or 0) if marker.exists() else 0
+        label = "Encoding video" if done_frames==frames and frames>1 else f"Blender · frame {min(done_frames+1,frames)} of {frames}"
+        if done_frames:
+            estimate = spent*frames/done_frames
+        elif frames==1:
+            samples = re.findall(r"Sample (\d+)/(\d+)",tail)
+            if samples:
+                a,b = map(int,samples[-1])
+                label = f"Blender · {a} / {b} samples"
+                tiles = re.findall(r"Rendered (\d+)/(\d+) Tiles", tail)
+                if tiles:
+                    count,total = map(int,tiles[-1])
+                    label = f"Blender · tile {min(count+1,total)} of {total} · {a} / {b} samples"
+                    a,b = min(count*b+a,total*b), total*b
+                if a:
+                    estimate = spent*b/a
     fraction = min(.96, spent/max(estimate,.1))
     done = sum(list(stages.values())[:index]) + stages[stage]*fraction
     progress["percent"] = max(progress["percent"],min(99,int(100*done/sum(stages.values()))))
@@ -184,6 +216,23 @@ def preview(folder, log, backend, quality, aspect):
     raise RuntimeError("CPU preview failed")
 
 
+def render_shot(folder, settings, log):
+    source = outputs/settings["source"]
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        frames = Path(temp)
+        def call(command):
+            execute(command, cwd=root, stdout=log, stderr=subprocess.STDOUT, check=True)
+        backend = settings["backend"]
+        exe = python_gpu if backend=="CUDA" else sys.executable
+        call([exe, "-u", "preview.py", source, backend, "512", "8", "16:9", frames])
+        if settings["shot"]["frames"]==1:
+            (frames/"0000.png").replace(folder/"render.png")
+        else:
+            call(["ffmpeg","-loglevel","error","-framerate","24","-i",str(frames/"%04d.png"),
+                  "-c:v","libx264","-crf","16","-pix_fmt","yuv420p","-movflags","+faststart",frames/"movie.mp4"])
+            (frames/"movie.mp4").replace(folder/"movie.mp4")
+
+
 def run(folder, args, settings, view_only=False):
     global active
     state = "Failed"
@@ -191,6 +240,14 @@ def run(folder, args, settings, view_only=False):
     try:
         with (folder / ("view.log" if view_only else "run.log")).open("wb") as log:
             commands = {"Preparing 3D view": ["export_view.py", folder]}
+            if "shot" in settings:
+                render_shot(folder, settings, log)
+                duration = time.monotonic()-progress["start"]
+                (folder/"render-time.json").write_text(json.dumps(dict(
+                    source=settings["source"],backend=settings["backend"],quality=settings["shot"]["quality"],
+                    per_frame=duration/settings["shot"]["frames"])))
+                state = "Complete"
+                return
             if settings.get("generator") in nature.RECIPES:
                 commands.update(args)
                 commands["Preparing landscape preview"] = ["export_view.py", folder/"coarse"]
@@ -259,9 +316,39 @@ def launch(folder, args, settings, view_only=False):
     stages = {"Preparing 3D view":12} if view_only else plan(settings)
     cancelled.clear()
     active = folder.name
+    progress["frames"] = settings.get("shot",{}).get("frames",1)
     progress.update(start=time.monotonic(),since=time.monotonic(),stages=stages,
                     stage=next(iter(stages)),view_only=view_only,percent=0)
     threading.Thread(target=run,args=(folder,args,settings,view_only),daemon=True).start()
+
+
+@app.post("/jobs/<job>/render/estimate")
+@app.post("/jobs/<job>/render")
+def submit_render(job):
+    source = outputs/job
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", job) or not (source/"scene.blend").is_file():
+        abort(404)
+    try:
+        shot = shots.settings(request.get_json())
+    except ValueError:
+        abort(400)
+    settings = dict(source=job, shot=shot, backend=device()["backend"])
+    if request.path.endswith("/estimate"):
+        return {"seconds":round(sum(plan(settings).values()))}
+    with lock:
+        if active==job:
+            abort(409)
+        name = "still" if shot["frames"]==1 else "animation"
+        folder = outputs/(datetime.now().strftime("%Y%m%d-%H%M%S-%f")+f"-{name}-"+job.split("-")[-1])
+        folder.mkdir()
+        (folder/"settings.json").write_text(json.dumps(settings))
+        (folder/"args.json").write_text("[]")
+        if active:
+            settings["budget"] = round(sum(plan(settings).values()))
+            waiting.append((folder, [], settings))
+        else:
+            launch(folder, [], settings)
+        return {"id":folder.name, "position":len(waiting)},202
 
 
 @app.post("/jobs/<job>/view")
@@ -346,6 +433,7 @@ def submit():
         (folder / "args.json").write_text(json.dumps(args))
         (folder/"settings.json").write_text(json.dumps(settings,indent=2))
         if active:
+            settings["budget"] = round(sum(plan(settings).values()))
             waiting.append((folder,args,settings))
         else:
             launch(folder,args,settings)
@@ -379,7 +467,20 @@ def clear_queue():
 @app.get("/jobs")
 def history():
     with lock:
-        return {"active": active, "queued":[p.name for p,_,_ in waiting], "jobs": sorted([p.parent.name for p in outputs.glob("*/args.json")], reverse=True)}
+        estimates = {p.name:s["budget"] for p,_,s in waiting}
+        details = None
+        if active:
+            path = outputs/active/("view.log" if progress["view_only"] else "run.log")
+            tail = ""
+            if path.exists():
+                with path.open("rb") as stream:
+                    stream.seek(max(0,path.stat().st_size-3500))
+                    tail = stream.read().decode(errors="replace")
+            details = current_progress(tail)
+            estimates[active] = details["remaining"]
+        return {"active":active, "queued":[p.name for p,_,_ in waiting],
+                "estimates":estimates, "progress":details,
+                "jobs":sorted([p.parent.name for p in outputs.glob("*/args.json")],reverse=True)}
 
 
 @app.get("/jobs/<job>")
@@ -403,7 +504,9 @@ def status(job):
     settings = json.loads(config.read_text()) if config.exists() else None
     # Native stages leave intermediate assets and links under coarse/. Keep
     # them out of the transfer list and avoid traversing them on every poll.
-    if settings and settings.get("generator") in nature.RECIPES:
+    if settings and "shot" in settings:
+        files = [folder/name for name in ("render.png","movie.mp4","run.log")]
+    elif settings and settings.get("generator") in nature.RECIPES:
         files = [folder/name for name in ("Camera/0000.png", "scene.blend", "view.glb",
                  "settings.json", "run.log", "view.log", "polycounts.txt", "timing.json", "args.json")]
     else:

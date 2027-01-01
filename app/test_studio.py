@@ -19,6 +19,29 @@ class StudioTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    def test_render_camera_snapshot(self):
+        source = self.folder/"demo-1"
+        source.mkdir()
+        (source/"scene.blend").touch()
+        data = dict(motion="orbit", seconds=2, quality="ultra", position=[1,0,5],
+                    target=[0,0,0], up=[0,1,0], ratio=9/16, fov=48, orthoHeight=5)
+        with patch.object(server.threading.Thread,"start"):
+            estimate = self.client.post("/jobs/demo-1/render/estimate",json=data)
+            self.assertGreater(estimate.json["seconds"],0)
+            self.assertFalse(self.client.get("/jobs").json["jobs"])
+            r = self.client.post("/jobs/demo-1/render", json=data)
+            self.assertEqual(r.status_code,202)
+            job = self.client.get("/jobs/"+r.json["id"]).json
+            shot = job["settings"]["shot"]
+            self.assertEqual((shot["width"],shot["height"],shot["frames"]),(2160,3840,48))
+            self.assertEqual(shot["orthoHeight"],5)
+            self.assertIn("frame 1 of 48",job["progress"]["stage"])
+            self.assertEqual(list(source.iterdir()),[source/"scene.blend"])
+            for bad in ({"motion":"other"},{"seconds":1000},{"ratio":0},{"up":[0,0,0]},
+                        {"position":[0,0,0]},{"quality":"other"},{"fov":None}):
+                self.assertEqual(self.client.post("/jobs/demo-1/render",json={**data,**bad}).status_code,400)
+            self.assertEqual(self.client.post("/jobs/missing/render",json=data).status_code,404)
+
     def test_invalid_settings(self):
         for k,v in (("aspect","auto"), ("quality","max"), ("herd",19), ("trees",-1), ("birds",True),
                     ("caves","true"), ("water",96), ("erosion",61)):
@@ -60,7 +83,9 @@ class StudioTests(unittest.TestCase):
             config = {"generator":"island"}
             self.assertGreater(self.client.post("/estimate",json=config).json["seconds"],0)
             pending = [self.client.post("/jobs",json=config).json["id"] for _ in range(2)]
-            self.assertEqual(self.client.get("/jobs").json["queued"],pending)
+            info = self.client.get("/jobs").json
+            self.assertEqual(info["queued"],pending)
+            self.assertTrue(all(info["estimates"][key]>0 for key in [job,*pending]))
             self.assertEqual(self.client.get("/jobs/"+pending[0]).json["state"],"Queued")
             self.client.post("/jobs/"+pending[0]+"/cancel")
             self.assertEqual(self.client.post("/queue/clear").json["cleared"],1)

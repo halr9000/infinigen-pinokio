@@ -276,3 +276,30 @@ export async function load(url){
   if(terrain)framing(new V(.46,.76,1).normalize(),false)
   else home(false)
 }
+
+export function snapshot(){
+  stop()
+  return {
+    position:camera.position.toArray(),target:controls.target.toArray(),
+    up:new V(0,1,0).applyQuaternion(camera.quaternion).toArray(),
+    ratio:host.clientWidth/host.clientHeight,fov:persp.getEffectiveFOV(),
+    orthoHeight:camera===ortho?2*ortho.top/ortho.zoom:0
+  }
+}
+
+export function restoreShot(shot){
+  stop()
+  camera=shot.orthoHeight?ortho:persp
+  controls.object=camera
+  if(camera===ortho){
+    ortho.top=shot.orthoHeight/2
+    ortho.bottom=-ortho.top
+    ortho.zoom=1
+  }
+  camera.position.fromArray(shot.position)
+  controls.target.fromArray(shot.target)
+  el('ortho').setAttribute('aria-pressed',String(camera===ortho))
+  resize()
+  controls.update()
+  draw()
+}

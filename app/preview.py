@@ -42,7 +42,8 @@ scene.render.resolution_x = short if aspect == "9:16" else size
 scene.render.resolution_y = short if aspect == "16:9" else size
 scene.render.pixel_aspect_x = scene.render.pixel_aspect_y = 1
 scene.render.resolution_percentage = 100
-if scene.camera is None:
+shot = len(sys.argv) > 6
+if not shot and scene.camera is None:
     from mathutils import Vector
     corners = [inst.matrix_world @ Vector(v)
                for inst in bpy.context.evaluated_depsgraph_get().object_instances
@@ -67,5 +68,11 @@ if scene.camera is None:
         bpy.ops.object.light_add(type="SUN", rotation=obj.rotation_euler)
         bpy.context.object.data.energy = 3
 scene.render.image_settings.file_format = "PNG"
-scene.render.filepath = str(folder / "Camera" / "0000.png")
-bpy.ops.render.render(write_still=True)
+if shot:
+    import json
+    from shots import render
+    output = Path(sys.argv[6])
+    render(scene, json.loads((output.parent/"settings.json").read_text())["shot"], output)
+else:
+    scene.render.filepath = str(folder / "Camera" / "0000.png")
+    bpy.ops.render.render(write_still=True)

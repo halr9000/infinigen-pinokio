@@ -9,16 +9,17 @@
 <script src="/vendor/lucide.js"></script>
 <script type="module" src="/web/studio.js"></script>
 </head>
-<body>
+<body class="starting">
 <main id="stage" aria-label="Scene workspace">
   <div id="ambient"></div><img id="picture" draggable="false" alt="Cycles render" hidden>
+  <video id="movie" controls loop playsinline muted hidden></video>
   <div id="viewport" hidden></div>
   <div id="empty" hidden><i data-lucide="mountain-snow"></i><h1>Create your first landscape</h1><p>Choose a preset or start with Alpine Lake.</p></div>
 </main>
 <header class="chrome">
   <div class="brand"><svg viewBox="0 0 40 36" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"><path d="M2 27 14 7l6 10L26 6l12 21H2Zm8 0 5-8 5 8m0 0 6-10 6 10"/></svg>Infinigen</div>
-  <div class="bar modes"><button id="still"><i data-lucide="image"></i>Preview</button><button id="model"><i data-lucide="box"></i>3D</button></div>
-  <div class="bar actions"><button data-panel="history" aria-label="History"><i data-lucide="history"></i></button><button data-panel="files" aria-label="Downloads"><i data-lucide="download"></i></button><button id="full" aria-label="Fullscreen · F"><i data-lucide="maximize"></i></button></div>
+  <div class="bar modes" hidden><button id="still"><i data-lucide="image"></i><span>Preview</span></button><button id="model"><i data-lucide="box"></i>3D</button></div>
+  <div class="bar actions"><button id="shoot" data-panel="shotPanel" aria-label="Render current view in Blender" hidden><i data-lucide="camera"></i><span>Render</span></button><button data-panel="history" aria-label="History"><i data-lucide="history"></i></button><button data-panel="files" aria-label="Downloads"><i data-lucide="download"></i></button><button id="full" aria-label="Fullscreen · F"><i data-lucide="maximize"></i></button></div>
 </header>
 <div id="tools" class="chrome">
   <div id="compass"><button id="home" aria-label="Home · drag to orbit" hidden>
@@ -37,6 +38,7 @@
   </div>
 </div>
 <div id="caption" class="chrome"><strong id="title"></strong><span id="subtitle"></span></div>
+<button id="queueBadge" class="bar chrome" hidden></button>
 <div id="dock" class="bar chrome">
   <button data-panel="edit" id="editBtn"><i data-lucide="sliders-horizontal"></i><span id="preset">Alpine Lake</span><i data-lucide="chevron-up"></i></button>
   <button data-panel="quality" id="qualityBtn" aria-label="3D quality"><i data-lucide="aperture"></i><span id="qualityName">Standard</span></button>
@@ -60,6 +62,16 @@
   <div class="row"><button id="defaults">Reset preset</button><button id="apply" class="accent">Done</button></div>
 </aside>
 <aside id="guide" class="panel" hidden><svg viewBox="0 0 220 104" aria-hidden="true"></svg><strong></strong><p></p></aside>
+<aside id="shotPanel" class="panel upper" hidden>
+  <h2>Render this view</h2>
+  <label>Camera<select id="motion"><option value="still">Still image</option><option value="orbit">Orbit 45°</option><option value="push">Push in 30%</option></select></label>
+  <label id="lengthRow" hidden>Duration<select id="seconds"><option value="2">2 seconds</option><option selected value="4">4 seconds</option><option value="8">8 seconds</option></select></label>
+  <label>Detail<select id="finish"><option value="proof">Quick proof · 640 px</option><option value="hd" selected>High · 1920 px</option><option value="ultra">Ultra · 3840 px</option></select></label>
+  <output id="shotSize"></output>
+  <p id="shotEstimate" aria-live="polite"></p>
+  <p id="shotHint"></p>
+  <button class="accent" id="renderView"></button>
+</aside>
 <aside id="quality" class="panel lower" hidden>
   <h2>3D quality</h2>
   <label>Surface detail<select id="level"><option value="draft">Draft</option><option value="standard" selected>Standard</option><option value="fine">Fine</option></select></label>

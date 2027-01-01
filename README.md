@@ -25,6 +25,18 @@ Generate editable landscapes, rooms, objects and materials with [Princeton Infin
 5. Inspect the finished model in 3D. Hover over Home for six fixed views. Open Creations to restore a previous job's settings.
 6. Downloads includes the GLB, Blender scene and any available preview. Logs, settings and terrain data stay in the job folder under app/outputs.
 
+## Render the current view
+
+Open a model, frame it and choose **Render** beside History. The first frame follows your perspective or orthographic view. Blender uses the saved scene with its own lighting and shaders. The viewer sky and controls stay out of the result.
+
+- **Still image** saves a PNG. Ultra uses a 3840 px long edge and up to 256 Cycles samples. The window shape sets the aspect ratio.
+- **Orbit** turns 45 degrees around the current focus point. **Push in** moves 30 percent closer, or zooms in for orthographic views. Both make a silent MP4 at 24 fps. Only the camera moves.
+- Try **Quick proof** first. Use **3D** on a result to return to its saved camera. Choose **Preview** or **Video** to switch back. The scene stays at the angle you last used while switching between views. Check the framing again if you resized the window. A long Ultra clip can take hours. Use History to cancel or Downloads to save the result.
+
+The panel estimates render time and shows the wait separately. Queue a shot, then move the camera and submit another. The badge shows progress and estimated time left for the whole queue. Click it to open Creations, inspect progress or cancel a job. Jobs run in submission order while the server stays open.
+
+Each render enters the existing queue as a separate creation. It reads the original Blender file without modifying it. Additional samples reduce noise. To increase terrain geometry, generate a finer scene first.
+
 ## Viewer
 
 New UI jobs skip still rendering. The API supports optional PNGs with `render: true` and an aspect of `16:9`, `9:16` or `1:1`. The UI uses wide framing for desktop Nature generation and portrait framing on narrow portrait phones.
