@@ -94,7 +94,7 @@ def plan(settings):
         for path in sorted(outputs.glob("*/render-time.json"), reverse=True)[:60]:
             try:
                 previous = json.loads(path.read_text())
-                if all(previous[k]==settings[k] for k in ("source","backend")) and previous["quality"]==shot["quality"]:
+                if all(previous[k]==settings[k] for k in ("source","backend")) and previous["quality"]==shot["quality"] and previous.get("annotations",False)==shot["annotations"]:
                     return {"Blender render":5+previous["per_frame"]*shot["images"]}
             except (ValueError, KeyError, OSError):
                 continue
@@ -230,7 +230,7 @@ def render_shot(folder, settings, log):
         prefix = "left" if shot["stereo"] else "mono"
         if shot["sequence"]:
             with zipfile.ZipFile(frames/"sequence.zip","w") as archive:
-                for path in [frames/"cameras.json", *sorted(frames.glob("*.png"))]:
+                for path in [frames/"cameras.json", *sorted(frames.glob("*.png")), *sorted(frames.glob("*.npz"))]:
                     if cancelled.is_set():
                         raise Cancelled
                     archive.write(path,path.name)
@@ -258,7 +258,7 @@ def run(folder, args, settings, view_only=False):
                 duration = time.monotonic()-progress["start"]
                 (folder/"render-time.json").write_text(json.dumps(dict(
                     source=settings["source"],backend=settings["backend"],quality=settings["shot"]["quality"],
-                    per_frame=duration/settings["shot"]["images"])))
+                    annotations=settings["shot"]["annotations"], per_frame=duration/settings["shot"]["images"])))
                 state = "Complete"
                 return
             if settings.get("generator") in nature.RECIPES:

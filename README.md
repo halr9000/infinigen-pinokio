@@ -49,6 +49,33 @@ Every new render includes camera JSON in Downloads. Each record maps an image to
 
 The API supports GET, POST and DELETE on `/jobs/<scene>/cameras`. POST takes a name and the same camera settings as `/jobs/<scene>/render`. DELETE takes a JSON name. The optional render fields are `first`, `last`, `sequence`, `stereo` and `baseline` in meters. Run `python verify_cameras.py` in the Studio app environment for an isolated Cycles calibration check.
 
+### Ground truth data
+
+Choose **Render → Frame range & camera data → Depth, normals, IDs & flow**. This enables the ZIP automatically. For a quick check, select **Quick proof**, **Orbit** and frames 1–2. Open the finished job in Creations and download **Frames + cameras**. The API option is `annotations: true` on a camera render. It defaults to false.
+
+Use each record in `cameras.json` to pair the PNG with its `passes` file. The NumPy arrays use the PNG dimensions, with the origin at the top left.
+
+| Array | Interpretation |
+| --- | --- |
+| `depth` | Float32 Cycles Z in Blender scene units. Background is zero. |
+| `valid` | Boolean depth mask. |
+| `normal` | Float32 world-space XYZ surface normals. Background is zero. |
+| `object_id` | Uint16 index into the JSON `objects` map. Zero means background or unlabeled geometry. IDs identify Blender objects. Instances can share an ID. |
+
+For sequences, `flow` on a frame record points to a second NPZ. Its `flow` array gives the displacement to the next image of the same eye in pixels, positive right and down. Its `valid` mask excludes background, out-of-frame projections and object or depth mismatches. The last frame of each eye has no next frame. This estimates motion from the camera and static geometry. It does not track independently moving objects. The separate Infinigen OpenGL renderer is unavailable in this Windows build.
+
+```python
+import json
+import zipfile
+import numpy as np
+
+with zipfile.ZipFile("sequence.zip") as archive:
+    metadata = json.loads(archive.read("cameras.json"))
+    frame = metadata["frames"][0]
+    with archive.open(frame["passes"]) as stream, np.load(stream) as data:
+        print(frame["file"], data["depth"].shape, data["valid"].sum())
+```
+
 ## Viewer
 
 New UI jobs skip still rendering. The API supports optional PNGs with `render: true` and an aspect of `16:9`, `9:16` or `1:1`. The UI uses wide framing for desktop Nature generation and portrait framing on narrow portrait phones.

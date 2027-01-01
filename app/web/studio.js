@@ -368,6 +368,7 @@ function setShot(shot){
  el('lastFrame').value=shot.motion==='still'?+el('seconds').value*24:shot.last||shot.frames
  el('stereo').checked=!!shot.stereo
  el('sequence').checked=!!shot.sequence
+ el('annotations').checked=!!shot.annotations
  el('baseline').value=Math.round(1000*(shot.baseline||.065))
 }
 el('views').onchange=()=>{
@@ -409,7 +410,7 @@ function shotData(){
  const movie=el('motion').value!=='still'
  return {...view.snapshot(),motion:el('motion').value,quality:el('finish').value,seconds:+el('seconds').value,
    first:movie?+el('firstFrame').value:1,last:movie?+el('lastFrame').value:1,
-   sequence:el('sequence').checked,stereo:el('stereo').checked,
+   sequence:el('sequence').checked,annotations:el('annotations').checked,stereo:el('stereo').checked,
    baseline:el('stereo').checked?+el('baseline').value/1000:.065}
 }
 function validShot(){
@@ -426,10 +427,11 @@ function shotOptions(){
  el('stereo').disabled=ortho
  if(ortho)el('stereo').checked=false
  const stereo=el('stereo').checked
- if(stereo)el('sequence').checked=true
- el('sequence').disabled=stereo
+ const annotated=el('annotations').checked
+ if(stereo||annotated)el('sequence').checked=true
+ el('sequence').disabled=stereo||annotated
  el('baselineRow').hidden=!stereo
- el('exportHint').textContent=ortho?'Switch to perspective for stereo.':stereo?'Both eyes are in the ZIP. The preview shows the left eye.':'Camera matrices are included with every render.'
+ el('exportHint').textContent=annotated?'The ZIP includes data for each image. Flow needs at least two frames per eye. Allow extra disk space.':ortho?'Switch to perspective for stereo.':stereo?'Both eyes are in the ZIP. The preview shows the left eye.':'Camera matrices are included with every render.'
  el('renderView').disabled=!validShot()
  if(!validShot()){
    el('shotEstimate').textContent='Check the frame range and spacing.'
@@ -455,7 +457,7 @@ function renderLabel(){
  const movie=el('motion').value!=='still'&&+el('lastFrame').value>+el('firstFrame').value
  el('renderView').textContent=(active?'Queue ':'Render ')+(movie?'MP4':'PNG')+(el('sequence').checked?' + ZIP':'')
 }
-for(const id of ['motion','finish','sequence','stereo'])el(id).onchange=shotOptions
+for(const id of ['motion','finish','sequence','stereo','annotations'])el(id).onchange=shotOptions
 for(const id of ['firstFrame','lastFrame','baseline'])el(id).oninput=shotOptions
 el('seconds').onchange=()=>{
  el('firstFrame').value=1

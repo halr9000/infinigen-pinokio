@@ -66,6 +66,40 @@ class StudioTests(unittest.TestCase):
                                      target=[0,0,0],up=[0,1,0],ratio=1,fov=48,first=25,last=25))
         self.assertEqual((shot["frames"],shot["images"],shot["first"]),(1,1,25))
 
+    def test_annotations_require_archive(self):
+        camera=dict(motion="still",quality="hd",position=[0,0,3],target=[0,0,0],
+                    up=[0,1,0],ratio=1,fov=48)
+        self.assertFalse(server.shots.settings(camera)["sequence"])
+        self.assertTrue(server.shots.settings(dict(camera,annotations=True))["sequence"])
+        with self.assertRaises(ValueError):
+            server.shots.settings(dict(camera,annotations=1))
+
+    def test_camera_flow_motion_and_occlusion(self):
+        from annotations import camera_flow
+        import numpy as np
+        for perspective in (False,True):
+            with self.subTest(perspective=perspective):
+                projection=np.eye(4)
+                if perspective:
+                    projection[3]=[0,0,-1,0]
+                pose=np.eye(4)
+                first=dict(projection=projection, camera_to_world=pose.copy())
+                pose[0,3]=.5 if perspective else .25
+                pose[1,3]=pose[0,3]
+                second=dict(projection=projection, camera_to_world=pose)
+                depth=np.full((8,8),2,dtype=np.float32)
+                ids=np.ones_like(depth,dtype=np.uint16)
+                next_ids=ids.copy()
+                next_ids[2,2]=2
+                next_depth=depth.copy()
+                next_depth[3,3]=1
+                flow,mask=camera_flow(first,second,depth,next_depth,ids,next_ids)
+                self.assertEqual(mask.sum(),47)
+                self.assertFalse(mask[1,3])
+                self.assertFalse(mask[2,4])
+                self.assertTrue(np.all(flow[mask]==[-1,1]))
+                self.assertTrue(np.all(flow[~mask]==0))
+
     def test_invalid_settings(self):
         for k,v in (("aspect","auto"), ("quality","max"), ("herd",19), ("trees",-1), ("birds",True),
                     ("caves","true"), ("water",96), ("erosion",61)):

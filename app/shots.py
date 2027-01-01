@@ -38,6 +38,9 @@ def settings(data):
         raise ValueError
     stereo = data.get("stereo",False)
     sequence = data.get("sequence",False)
+    annotations = data.get("annotations",False)
+    if type(annotations)!=bool:
+        raise ValueError
     if type(stereo)!=bool or type(sequence)!=bool or (stereo and height):
         raise ValueError
     baseline = number(data.get("baseline",.065), .001, 1)
@@ -51,7 +54,7 @@ def settings(data):
     return dict(position=position, target=target, up=up, orthoHeight=height, ratio=ratio, seconds=duration,
                 fov=number(data.get("fov"), 1, 150), width=width, height=pixels,
                 samples=samples, frames=last-first+1, first=first, last=last,
-                stereo=stereo, baseline=baseline, sequence=sequence or stereo,
+                stereo=stereo, baseline=baseline, sequence=sequence or stereo or annotations, annotations=annotations,
                 images=(last-first+1)*(2 if stereo else 1),
                 motion=mode, quality=quality)
 
@@ -96,6 +99,9 @@ def render(scene, shot, output):
         key.rotation_euler = rotation.to_euler()
     frames = shot["frames"]
     scene.render.use_persistent_data = frames > 1
+    if shot.get("annotations"):
+        from annotations import configure, collect
+        labels = configure(scene, output)
     records = []
     eyes = [("left",-.5),("right",.5)] if shot["stereo"] else [("mono",0)]
     for i in range(shot["first"],shot["last"]+1):
@@ -118,7 +124,16 @@ def render(scene, shot, output):
             print(f"Studio frame {i} {name}", flush=True)
             scene.render.filepath = str(output / filename)
             bpy.ops.render.render(write_still=True)
+            if shot.get("annotations"):
+                previous = records[-1-len(eyes)] if len(records)>len(eyes) else None
+                collect(output, records[-1], shot, labels, lens.clip_end, previous)
             (output.parent/"frames.txt").write_text(str(len(records)))
     metadata = dict(shot=shot, fps=24, frames=records,
                     coordinates="Blender Z-up, camera looks down -Z with +Y up. Row-major matrices, column vectors. Projection maps camera to OpenGL clip space.")
+    if shot.get("annotations"):
+        metadata["objects"] = labels
+        metadata["passes"] = dict(depth="Cycles Z in scene units, zero for background",
+                                  normal="World-space XYZ", object_id="Blender object index, zero if unlabeled",
+                                  valid="Depth mask, arrays start at top left",
+                                  flow="Static-scene pixel displacement to next same-eye image, right/down positive, depth-tested validity mask")
     (output/"cameras.json").write_text(json.dumps(metadata,indent=2))
