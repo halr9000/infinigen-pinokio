@@ -115,7 +115,7 @@ Open the preset menu, choose **Princeton Nature**, then **Desert** or **Forest**
 - **Full recipe** runs the biome with Princeton’s simple.gin settings. Falling leaves are optional. Some generators are disabled by that upstream preset, including creatures.
 - **Terrain only** runs the upstream no_assets.gin variant for landforms and materials.
 
-Allow several GB of free disk space. Full runs can take tens of minutes. An initial landscape appears during refinement when the coarse scene exports successfully. The final model uses fine terrain when available and simplifies dense vegetation. Large models can consume hundreds of megabytes. Light Forest raises the viewer camera above nearby foliage. Terrain generation uses the CPU.
+Allow several GB of free disk space. Full runs can take tens of minutes. An initial landscape appears during refinement when the coarse scene exports successfully. The final model uses fine terrain when available and simplifies dense vegetation. Large models can consume hundreds of megabytes. Light Forest raises the viewer camera above nearby foliage. Terrain generation uses the workstation CPU. Studio splits large batches of independent terrain samples across up to six threads. To compare with serial execution, set `NATURE_SERIAL=1` in the server environment before starting Studio.
 
 The API accepts `nature_desert` or `nature_forest` as the generator, `detail` of `light` (default), `full` or `terrain`, and an optional Boolean `leaves` for full population. Check `GET /catalog` for the Nature category and `GET /device` for `nature_ready`. The first Nature job builds missing components automatically.
 

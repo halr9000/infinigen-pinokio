@@ -1,5 +1,6 @@
 """Windows worker for Princeton Nature. Run in its own process."""
 import ctypes
+from concurrent.futures import ThreadPoolExecutor, wait
 import os
 from pathlib import Path
 import re
@@ -33,6 +34,56 @@ class TilePath(type(Path())):
         return super().__str__().replace("\\", "/")
 
 
+# The Windows Zig build ignores OpenMP. Only split verified pointwise loops.
+# Strides are float counts per sample in the pinned CPU headers. Zero means
+# shared read-only parameters. Never split stateful meshing or erosion calls.
+_STRIDES = {
+    "elements": {"ground": (3, 1, 1), "landtiles": (3, 1, 3),
+                 "mountains": (3, 1), "voronoi_rocks": (3, 1, 2),
+                 "warped_rocks": (3, 1, 1)},
+    "surfaces": {"sand": (3, 3, 0, 0, 0, 0, 3),
+                 "sandstone": (3, 3, 0, 0, 0, 0, 3)},
+}
+_WORKERS = min(6, os.cpu_count() or 1)
+_POOL = ThreadPoolExecutor(max_workers=_WORKERS)
+
+
+class PointKernel:
+    """Keep ctypes registration on the native function and join before returning."""
+
+    def __init__(self, native, strides):
+        self.native = native
+        self.strides = strides
+
+    argtypes = property(lambda self: self.native.argtypes,
+                        lambda self, value: setattr(self.native, "argtypes", value))
+    restype = property(lambda self: self.native.restype,
+                       lambda self, value: setattr(self.native, "restype", value))
+
+    def __call__(self, count, *args):
+        if count < 32768 or _WORKERS == 1 or len(args) != len(self.strides):
+            return self.native(count, *args)
+        block = (count + _WORKERS - 1) // _WORKERS
+
+        def run(start):
+            chunk = [
+                ctypes.cast(ctypes.addressof(ptr.contents) + start * stride * ctypes.sizeof(ctypes.c_float),
+                            type(ptr)) if stride and ptr else ptr
+                for ptr, stride in zip(args, self.strides)
+            ]
+            self.native(min(block, count - start), *chunk)
+
+        tasks = []
+        try:
+            for offset in range(0, count, block):
+                tasks.append(_POOL.submit(run, offset))
+        finally:
+            # The caller owns the buffers, even when a worker raises.
+            wait(tasks)
+        for task in tasks:
+            task.result()
+
+
 def load_cpu(path, mode=0):
     path = Path(path)
     group, name = path.parent.name, path.stem
@@ -46,7 +97,11 @@ def load_cpu(path, mode=0):
     dll = ROOT / group / (name + ".dll")
     if name != base:
         shutil.copyfile(dll.with_name(base + ".dll"), dll)
-    return ctypes.CDLL(str(dll), mode=mode)
+    lib = ctypes.CDLL(str(dll), mode=mode)
+    strides = _STRIDES.get(group, {}).get(base)
+    if strides and os.environ.get("NATURE_SERIAL") != "1":
+        lib.call = PointKernel(lib.call, strides)
+    return lib
 
 
 def main():
