@@ -54,13 +54,11 @@ function toggle(name){
  el(name).hidden=false
  document.querySelector('[data-panel="'+name+'"]').setAttribute('aria-expanded','true')
  if(name==='history')history()
- if(name==='shotPanel'){
-   el('nameView').hidden=true
-   el('shotPanel').scrollTop=0
-   loadCameras().catch(fail)
-   shotOptions()
+ if(name==='create'){
+   useOpen=false
+   const pending=pendingOutputs.get(selected)
+   chooseOutput(pending&&matchesDraft(configuration(),pending.config)?pending.type:'scene').catch(fail)
  }
- if(name==='quality'){quality();explain(el('level'))}
  if(name==='edit')explain(el('gen'))
  if(name==='files')downloads()
  el('tip').hidden=true
@@ -121,6 +119,9 @@ const guidance={
  batchCount:'Make 2 to 16 scenes using the current settings. The worker generates one at a time.',
  batchStep:'Add this number to the seed for each scene. A step of 2 makes seeds 0, 2, 4 and so on.',
  seed:'Reuse this number with the same settings to repeat a layout. Roll the dice for a variation.',
+ light:'Add a sparse population of trees or cacti to the terrain.',
+ full:'Run the full population recipe. Allow extra time and several GB of disk space.',
+ terrain:'Generate landforms and surface materials without vegetation.',
  detail:'Terrain only skips planting. Light adds a few species. Full runs the more expensive population stages.',
  leaves:'Adds falling leaf particles to the full scene. The model captures a single frame.',
  relief:'Raise the peaks or flatten the land. The value is measured in meters.',
@@ -132,42 +133,57 @@ const guidance={
  caves:'Cut openings into steep terrain.',
  alpine_lake:'A mountain basin with water and wooded slopes.',
  forest_valley:'A low river valley surrounded by trees and grazing grounds.',
+ island:'An isolated landmass surrounded by ocean. Raise the waterline to shrink the coast.',
+ mountain_range:'High ridges and deep passes with sparse woodland and open slopes.',
+ sand_dunes:'Low rolling sand ridges with dry valleys and no trees or water by default.',
  karst_caves:'Steep ridges with openings carved into rock.',
  nature_forest:'Princeton forest with trees distributed across uneven ground.',
  nature_desert:'Dry Princeton terrain with scattered cacti when planted.'
 }
 window.addEventListener('resize',()=>explain(el('gen')))
-function explain(input){
- if(!input||!['edit','quality'].includes(panel))return
- if(panel==='quality')input=el('level')
- const guide=el('guide'),kind=el('kind').value
- const key=input.id==='kind'?kind:input.id==='gen'?input.value:input.id
+function explain(input,option){
+ if(!input||panel!=='edit')return
+ const guide=el('guide'),kind=input.id==='kind'&&option?option.value:el('kind').value
+ const key=input.id==='kind'?kind:['gen','detail'].includes(input.id)?(option?.value||input.value):input.id
  const small=innerWidth<=720
  const parent=small?el(panel):document.body
  if(guide.parentNode!==parent)parent.append(guide)
  guide.hidden=false
- guide.querySelector('strong').textContent=input.selectedOptions?.[0]?.text||input.labels?.[0]?.firstChild.textContent||title(key)
- guide.querySelector('p').textContent=input.id==='level'?
-   (kind==='Terrain'?'Use relief and erosion to change the land. The grid size stays fixed.':
-   ['Quick checks at 512 px.','Balanced detail at 1024 px.','Close inspection at 2048 px. Larger models take longer to build and load.'][input.selectedIndex]):
-   guidance[key]||title(key)+' · '+guidance[kind]
- const peak=78-Number(el('relief').value)*.29
- const sea=102-Number(el('water').value)*.78
- const trees=Math.ceil(+el('trees').value/12)
+ guide.querySelector('strong').textContent=option?.text||input.selectedOptions?.[0]?.text||input.labels?.[0]?.firstChild.textContent||title(key)
+ guide.querySelector('p').textContent=guidance[key]||title(key)+' · '+guidance[kind]
+ const preview=key==='nature_desert'?defaults.sand_dunes:key==='nature_forest'?defaults.forest_valley:option&&defaults[key]
+ const density=input.id==='detail'?key:el('detail').value
+ const peak=78-Number(preview?.[0]??el('relief').value)*.29
+ const sea=102-Number(preview?.[1]??el('water').value)*.78
+ const trees=Math.ceil(Number(preview?.[3]??el('trees').value)/12)
  const landscape=kind==='Terrain'||kind==='Nature'
- const shape=input.id==='level'?
-   Array.from({length:[6,12,24][input.selectedIndex]},(_,i)=>{
-     const width=220/[6,12,24][input.selectedIndex],x=i*width
-     return '<rect x="'+x+'" y="'+(54+27*Math.cos(x/21))+'" width="'+(width-.6)+'" height="100" fill="#aaca83"/>'
-   }).join(''):landscape?
+ const shape=landscape?
    '<path fill="#678c82" d="M0 87L65 '+peak+'L119 76L167 38L220 81V104H0Z"/><path fill="#84cce0" opacity=".8" d="M0 '+sea+'H220V104H0Z"/>'+
-   Array.from({length:kind==='Nature'?(el('detail').value==='terrain'?0:5):trees},(_,i)=>'<path fill="#cbf28c" transform="translate('+(13+i*22)+' '+(73+i%3*6)+')" d="M0 0l7 -20 7 20Z"/>').join(''):
-   kind==='Material'?'<circle cx="110" cy="52" r="38" fill="url(#finish)"/>':
+   Array.from({length:kind==='Nature'?(density==='terrain'?0:density==='full'?10:5):trees},(_,i)=>'<path fill="#cbf28c" transform="translate('+(13+i*22)+' '+(73+i%3*6)+')" d="M0 0l7 -20 7 20Z"/>').join(''):
+   kind==='Material'?'<circle cx="110" cy="52" r="38" fill="url(#materialGradient)"/>':
    '<path fill="#88b2a6" d="M45 35l62 -23 68 23v41l-68 20 -62 -21Z"/><path fill="#c8ed9c" d="M45 35l62 -23 68 23 -68 22Z"/><path fill="#416c67" d="M107 57l68 -22v41l-68 20Z"/>'
- guide.querySelector('svg').innerHTML='<defs><radialGradient id="finish" cx=".3" cy=".3" r=".7"><stop stop-color="#dcffa2"/><stop offset="1" stop-color="#35605d"/></radialGradient></defs>'+shape
+ guide.querySelector('svg').innerHTML='<defs><radialGradient id="materialGradient" cx=".3" cy=".3" r=".7"><stop stop-color="#dcffa2"/><stop offset="1" stop-color="#35605d"/></radialGradient></defs>'+shape
 }
 for(const evt of ['pointerover','focusin','input','change']){
  el('edit').addEventListener(evt,e=>{const input=e.target.closest('label')?.control||e.target;if(input.matches('input,select')&&input.closest('#edit'))explain(input)})
+}
+for(const id of ['gen','kind','detail']){
+ const select=el(id)
+ for(const event of ['pointerover','focusin']){
+   select.addEventListener(event,e=>{
+     if(e.target.tagName==='OPTION'){
+       e.stopPropagation()
+       explain(select,e.target)
+     }
+   })
+ }
+ select.addEventListener('change',()=>explain(select))
+ select.addEventListener('keydown',e=>{
+   if(e.key==='Escape'&&select.matches(':open')){
+     e.stopPropagation()
+     explain(select)
+   }
+ })
 }
 function describeRecipe(){
  const full=el('detail').value==='full'
@@ -215,12 +231,12 @@ let estimateToken=0
 async function quality(){
  sceneEstimate=0
  const token=++estimateToken
- const level=el('level').value
- el('qualityName').textContent=el('kind').value==='Terrain'?'Estimate':title(level)
- if(panel!=='quality')return
- el('detailHint').textContent=el('kind').value==='Terrain'?'Studio terrain uses built-in biome colors. Detail is fixed.':
-   'Controls texture size on smaller models and terrain resolution in Princeton Nature. Dense meshes use vertex colors.'
- el('level').disabled=el('kind').value==='Terrain'
+ if(panel!=='create'||el('quality').hidden)return
+ el('detailHint').textContent=outputType!=='scene'?
+   'Build this scene first, then frame your '+(outputType==='image'?'image':'video')+' in 3D. The estimate covers only the build.':
+   el('kind').value==='Terrain'?'Build an interactive landscape and save its Blender file.':
+   'Generate a 3D model and Blender file. Detail controls texture size or terrain resolution.'
+ el('level').closest('label').hidden=el('level').disabled=el('kind').value==='Terrain'
  el('estimate').textContent='Estimating…'
  try{
    const result=await api('/estimate',configuration())
@@ -234,12 +250,11 @@ el('kind').onchange=()=>category()
 el('gen').onchange=()=>preset()
 el('defaults').onclick=()=>preset()
 el('apply').onclick=close
-el('level').onchange=()=>{quality();explain(el('level'))}
+el('level').onchange=()=>chooseOutput(outputType).catch(fail)
 quality()
 el('dice').onclick=()=>{
  el('seed').value=crypto.getRandomValues(new Uint32Array(1))[0]%1000000
  batchRange()
- notify('Seed '+el('seed').value)
 }
 function duration(seconds){
  if(seconds==null)return 'estimating…'
@@ -253,8 +268,8 @@ function totalWait(ids){
 function updateEstimates(){
  const ahead=active?totalWait([active,...queued]):0
  const wait=!active?'':ahead==null?' · queue time pending':' + '+duration(ahead)+' in queue'
- if(panel==='shotPanel'&&renderEstimate)el('shotEstimate').textContent='About '+duration(renderEstimate)+' to render'+wait
- if(panel==='quality'&&sceneEstimate)el('estimate').textContent='About '+duration(sceneEstimate)+' to generate'+wait
+ if(panel==='create'&&!el('shotPanel').hidden&&renderEstimate)el('shotEstimate').textContent=outputLabel()+' · about '+duration(renderEstimate)+wait
+ if(panel==='create'&&!el('quality').hidden&&sceneEstimate)el('estimate').textContent='3D scene · about '+duration(sceneEstimate)+wait
 }
 el('queueBadge').onclick=()=>toggle('history')
 async function watchQueue(){
@@ -272,7 +287,7 @@ function syncJobs(info){
  queued=info.queued||[]
  estimates=info.estimates||{}
  const badge=el('queueBadge')
- if(panel==='shotPanel')renderLabel()
+ if(panel==='create'&&!el('shotPanel').hidden)renderLabel()
  badge.hidden=!active||selected===active&&queued.length===0
  if(active){
    const total=totalWait([active,...queued])
@@ -395,7 +410,79 @@ function history(){
  }
  if(!jobs.length)list.textContent='Your scenes will appear here.'
 }
-let cameras={}
+let cameras={},lastMotion='orbit'
+function outputLabel(){
+ return el('motion').value==='still'?'PNG image':+el('lastFrame').value>+el('firstFrame').value?'MP4 video':'Single frame · PNG'
+}
+let outputType='scene',useOpen=false,choiceToken=0
+// Preserve the intended output while the user frames a newly built scene.
+const pendingOutputs=new Map()
+function matchesDraft(config,saved){
+ return Object.keys(config).every(key=>{
+   if(key==='render'||key==='aspect'||(key==='quality'&&el('kind').value==='Terrain'))return true
+   return config[key]===saved[key]
+ })
+}
+function subject(){
+ const config=configuration()
+ const model=current?.sourceScene||current
+ const ready=model?.state==='Complete'&&model.files.includes('view.glb')&&model.files.includes('scene.blend')
+ const saved=model?.settings||{}
+ const same=ready&&matchesDraft(config,saved)
+ const draft=title(config.generator)+' · Seed '+config.seed
+ const choice=el('subjectChoice')
+ choice.hidden=!ready||same
+ el('sourceLabel').hidden=!choice.hidden
+ el('sourceLabel').textContent=draft
+ if(!choice.hidden){
+   choice.replaceChildren(new Option('Draft · '+draft,'draft'),
+     new Option('Open · '+title(names(sceneId()))+' · Seed '+sceneId().split('-').at(-1),'open'))
+   choice.value=useOpen?'open':'draft'
+ }else useOpen=false
+ return same||useOpen
+}
+el('subjectChoice').onchange=()=>{
+ useOpen=el('subjectChoice').value==='open'
+ chooseOutput(outputType).catch(fail)
+}
+el('showScene').onclick=()=>{
+ close()
+ if(mode!=='model')display('model').catch(fail)
+}
+async function chooseOutput(type){
+ const ticket=++choiceToken
+ outputType=type
+ const scene=type==='scene'
+ const available=subject()
+ const camera=!scene&&available
+ for(const [id,value] of [['buildScene','scene'],['shoot','image'],['videoBtn','video']]){
+   el(id).setAttribute('aria-pressed',String(type===value))
+ }
+ el('quality').hidden=camera||useOpen
+ el('existingScene').hidden=!scene||!useOpen
+ el('shotFooter').hidden=el('shotPanel').hidden=true
+ el('shotPanel').scrollTop=0
+ el('quality').scrollTop=0
+ if(!camera){
+   if(!useOpen)quality()
+   return
+ }
+ if(mode!=='model'){
+   await display('model')
+   if(ticket!==choiceToken||mode!=='model'||panel!=='create')return
+ }
+ el('shotFooter').hidden=el('shotPanel').hidden=false
+ if(el('motion').value!=='still')lastMotion=el('motion').value
+ el('motion').value=type==='image'?'still':lastMotion
+ el('motionRow').hidden=type==='image'
+ el('nameView').hidden=true
+ loadCameras().catch(fail)
+ shotOptions()
+}
+el('buildScene').onclick=()=>chooseOutput('scene')
+el('shoot').onclick=()=>chooseOutput('image').catch(fail)
+el('videoBtn').onclick=()=>chooseOutput('video').catch(fail)
+
 async function loadCameras(){
  const id=sceneId()
  const saved=await api('/jobs/'+id+'/cameras')
@@ -420,7 +507,10 @@ el('views').onchange=()=>{
  el('removeView').hidden=!shot
  if(!shot)return
  view.restoreShot(shot)
+ const asImage=el('motion').value==='still'
  setShot(shot)
+ if(asImage)el('motion').value='still'
+ else if(shot.motion==='still')el('motion').value=lastMotion
  shotOptions()
 }
 el('saveView').onclick=()=>{
@@ -494,12 +584,12 @@ function shotOptions(){
  const height=data.ratio<=1?size:2*Math.round(size/data.ratio/2)
  const count=data.last-data.first+1
  el('shotSize').textContent=width+' × '+height+' · '+(count>1?count+' frames · 24 fps':'PNG')+(stereo?' · stereo':'')+' · '+({proof:8,hd:96,ultra:256}[data.quality])+' samples'
- el('shotHint').textContent='Uses the original Blender materials and lighting. '+(movie?'Try a quick proof first.':'The image follows the shape of this window.')
+ el('shotHint').textContent=movie?'The camera moves through the loaded Blender scene.':'Blender uses the current framing and original lighting.'
  renderLabel()
 }
 function renderLabel(){
  const movie=el('motion').value!=='still'&&+el('lastFrame').value>+el('firstFrame').value
- el('renderView').textContent=(active?'Queue ':'Render ')+(movie?'MP4':'PNG')+(el('sequence').checked?' + ZIP':'')
+ el('renderView').textContent=(active?'Queue ':'Render ')+(movie?'MP4 video':'PNG image')+(el('sequence').checked?' + ZIP':'')
 }
 for(const id of ['motion','finish','sequence','stereo','annotations'])el(id).onchange=shotOptions
 for(const id of ['firstFrame','lastFrame','baseline'])el(id).oninput=shotOptions
@@ -508,14 +598,17 @@ el('seconds').onchange=()=>{
  el('lastFrame').value=24*el('seconds').value
  shotOptions()
 }
-window.addEventListener('resize',()=>{if(panel==='shotPanel')shotOptions()})
+window.addEventListener('resize',()=>{if(panel==='create'&&!el('shotPanel').hidden)shotOptions()})
 function sceneId(){return current?.sourceScene?current.settings.source:selected}
 el('renderView').onclick=async()=>{
  const button=el('renderView')
  button.disabled=true
  try{
+   if(!subject()||mode!=='model'){await chooseOutput(outputType);return}
    const data=shotData()
-   const result=await api('/jobs/'+sceneId()+'/render',data)
+   const source=sceneId()
+   const result=await api('/jobs/'+source+'/render',data)
+   pendingOutputs.delete(source)
    close()
    syncJobs(await api('/jobs'))
    controls()
@@ -574,7 +667,6 @@ picture.oncontextmenu=e=>e.preventDefault()
 let transition=0
 function controls(){
  const scene=current?.sourceScene||current
- const ready=scene?.state==='Complete'&&scene.files.includes('view.glb')
  const is3d=mode==='model'
  const hasPreview=current?.files.some(f=>['Camera/0000.png','render.png','movie.mp4'].includes(f))
  if(!is3d)el('wild').hidden=true
@@ -584,11 +676,13 @@ function controls(){
  el('model').disabled=!scene?.files.includes('scene.blend')||scene.state==='Running'
  el('model').setAttribute('aria-pressed',String(is3d))
  el('still').setAttribute('aria-pressed',String(!is3d))
- el('shoot').hidden=!ready
- el('shoot').disabled=!is3d||el('viewport').hidden||el('viewport').classList.contains('loading')
+ for(const id of ['shoot','videoBtn']){
+   el(id).disabled=el('viewport').classList.contains('loading')
+   el(id).title=id==='shoot'?'Create an image':'Create a video'
+ }
  document.querySelector('.modes').hidden=!hasPreview||el('model').disabled
  el('go').disabled=false
- el('go').querySelector('span').textContent=active?'Queue job':'Generate'
+ el('go').querySelector('span').textContent=active?'Queue 3D scene':'Generate 3D scene'
  el('tools').hidden=!current||['Running','Queued','Cancelled'].includes(current.state)||!scene.files.includes('scene.blend')||mode==='movie'
 }
 async function display(target){
@@ -596,7 +690,7 @@ async function display(target){
  const ticket=++transition
  const scene=current.sourceScene||current
  const viewport=el('viewport'),movie=el('movie')
- if(!['edit','quality','history'].includes(panel))close()
+ if(!['edit','create','history'].includes(panel))close()
  view.cancel()
  el('progress').hidden=el('empty').hidden=true
  if(target==='model'){
@@ -609,11 +703,13 @@ async function display(target){
    }
    viewport.classList.add('loading')
    viewport.hidden=false
-   el('shoot').disabled=true
+   el('shoot').disabled=el('videoBtn').disabled=true
    notify('Loading 3D model…')
    clearTimeout(notifier)
    try{
-     await view.load(file(sceneId(),'view.glb'))
+     const generator=scene.settings?.generator||names(sceneId())
+     const v2=['Scene','Object','Material'].some(kind=>catalog[kind]?.includes(generator))
+     await view.load(file(sceneId(),'view.glb'),v2)
      if(ticket!==transition)return
      if(current.sourceScene&&!current.cameraRestored){
        view.restoreShot(current.settings.shot)
@@ -726,7 +822,7 @@ async function select(id,restore=false,viewJob=false,startup=false){
  el('notice').hidden=true
  transition++
  el('viewport').classList.remove('loading')
- el('shoot').hidden=true
+ el('shoot').disabled=el('videoBtn').disabled=true
  const video=el('movie')
  video.onerror=null
  video.pause()
@@ -795,7 +891,11 @@ async function select(id,restore=false,viewJob=false,startup=false){
      if(job.files.includes('view.glb')||job.files.includes('scene.blend'))await display('model')
      else track({...job,state:'No model available'})
    }else await display('render')
-
+   if(token!==sequence)return
+   if(job.state!=='Complete')pendingOutputs.delete(id)
+   if(panel==='create'&&mode==='model'&&job.files.includes('view.glb')){
+     await chooseOutput(outputType)
+   }
  }
  await refresh()
 }
@@ -808,9 +908,12 @@ el('go').onclick=async()=>{
  el('go').disabled=true
  close()
  const config=configuration()
+ const type=outputType,origin=sequence
  try{
    const job=await api('/jobs',config)
-   if(job.position>0||current?.state==='Complete'&&mode==='model'){
+   if(type!=='scene')pendingOutputs.set(job.id,{type,config})
+   if(type!=='scene'&&origin===sequence&&!panel)await select(job.id)
+   else if(origin!==sequence||panel||job.position>0||current?.state==='Complete'&&mode==='model'){
      syncJobs(await api('/jobs'))
      controls()
      notify(job.position?'Queued · '+job.position+' ahead':'Generating in the background')

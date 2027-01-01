@@ -35,7 +35,11 @@ function draw(){
   frame=requestAnimationFrame(()=>{
     // Preserve shoreline depth precision while allowing close inspection.
     if(camera===persp){
-      const near=Math.max(radius*.00002,Math.min(radius*.002,controls.getDistance()*.003))
+      const distance=controls.getDistance()
+      // Outside the scene, move the near plane up to its bounding sphere so
+      // head-on views still resolve thin surfaces such as the TV screen.
+      const clearance=frontYaw!==0&&center?camera.position.distanceTo(center)-radius*1.02:0
+      const near=Math.max(clearance,radius*.00002,Math.min(radius*.002,distance*.003))
       if(near!==camera.near){camera.near=near;camera.updateProjectionMatrix()}
     }
     skyCamera.quaternion.copy(camera.quaternion)
@@ -43,7 +47,7 @@ function draw(){
     if(showSky)renderer.render(backdrop,skyCamera)
     renderer.clearDepth()
     renderer.render(scene,camera)
-    el('dial').style.transform='rotate('+controls.getAzimuthalAngle()+'rad)'
+    el('dial').style.transform='rotate('+(controls.getAzimuthalAngle()-frontYaw)+'rad)'
   })
 }
 function resize(){
@@ -152,10 +156,50 @@ export function zoom(factor){
   draw()
 }
 let drag
+// V2 placement/snap.py defines front as Blender +X, preserved by glTF.
+let frontYaw=0
+const vertical=new V(0,1,0)
+function sceneDirection(axis){
+  return new V(...axis).applyAxisAngle(vertical,frontYaw).normalize()
+}
+// The lime gable and door mark the front. A slight tilt keeps the facade visible
+// from both sides and distinguishes the roof from the underside.
+function houseIcon(name){
+  const gable='<path fill="#edf4e6" d="M8 36V18L22 6l14 12v18Z"/>'
+  const trim='<path fill="none" stroke="#d4fc91" stroke-width="3.5" d="M5 19 22 4l17 15"/>'
+  const door='<path fill="#385552" d="M18 36V23h8v13Z"/><circle fill="#d4fc91" cx="24" cy="30" r="1"/>'
+  const windows='<path fill="#476766" d="M11 23h5v6h-5zm17 0h5v6h-5z"/>'
+  const face=front=>gable+trim+windows+(front?door:'<path fill="#476766" d="M19 23h6v6h-6z"/>')+
+    '<circle cx="22" cy="15" r="2.4" fill="#476766"/>'
+  let art
+  if(name==='Front'||name==='Back'){
+    art=face(name==='Front')
+  }else if(name==='Left'||name==='Right'){
+    const side='<path fill="#a5bbb6" d="M4 16h25l1 21-26-4Z"/>'+
+      '<path fill="#476766" d="M8 21l6 1v6l-6-1zm10 1 6 1v6l-6-1z"/>'+
+      '<path fill="#8ab56c" d="M2 17 11 5l25 1-7 14Z"/>'+
+      '<g transform="matrix(.4 0 0 1 25 1)">'+face(true)+'</g>'
+    art=name==='Left'?side:'<g transform="translate(44 0) scale(-1 1)">'+side+'</g>'
+  }else if(name==='Top'){
+    art='<path fill="#a5bbb6" d="M7 27h30v10H7Z"/>'+
+      '<path fill="#8ab56c" d="M4 6 22 3l18 3v24L22 27 4 30Z"/>'+
+      '<path fill="#d4fc91" d="M4 6 22 3v24L4 30Z"/>'+
+      '<path stroke="#45645a" fill="none" d="M22 4v23M4 30l18-3 18 3"/>'+
+      '<path fill="#385552" d="M18 37v-6h8v6Z"/>'
+  }else{
+    art='<path fill="#d4fc91" d="M4 14 22 2l18 12v4H4Z"/>'+
+      '<path fill="#edf4e6" d="M7 17v-3L22 6l15 8v3Z"/>'+
+      '<path fill="#385552" d="M18 17v-6h8v6Z"/>'+
+      '<path fill="#91a8a5" d="M7 17h30v20H7Z"/>'+
+      '<path fill="#476766" d="M10 20h24v14H10Z"/>'+
+      '<path stroke="#91a8a5" d="M16 20v14m6-14v14m6-14v14"/>'
+  }
+  return '<svg viewBox="0 0 44 40" aria-hidden="true" stroke-linejoin="round" stroke-linecap="round">'+art+'</svg>'
+}
 for(const [name,axis] of Object.entries({Top:[0,1,.0001],Bottom:[0,-1,.0001],Left:[-1,0,0],Right:[1,0,0],Front:[0,0,1],Back:[0,0,-1]})){
   const face=document.createElement('button')
-  face.textContent=name
-  face.onclick=()=>{if(root)framing(new V(...axis).normalize(),false)}
+  face.innerHTML=houseIcon(name)+'<span>'+name+'</span>'
+  face.onclick=()=>{if(root)framing(sceneDirection(axis),false)}
   el('faces').append(face)
 }
 const widget=el('home')
@@ -223,7 +267,7 @@ export function wildlife(animated){
   return obj.name.startsWith('Bird')?'Flight group':'Grazing herd'
 }
 export function cancel(){loadId++;stop()}
-export async function load(url){
+export async function load(url,v2=false){
   if(!renderer)setup()
   resize()
   if(root?.userData.url===url){el('wild').hidden=!subjects.length;draw();return}
@@ -231,6 +275,7 @@ export async function load(url){
   const gltf=await new GLTFLoader().loadAsync(url)
   if(ticket!==loadId){release(gltf.scene);return}
   if(root){scene.remove(root);release(root)}
+  frontYaw=v2?Math.PI/2:0
   root=gltf.scene
   root.userData.url=url
   // glTF's implicit material is fully metallic. Color-only meshes need diffuse light.

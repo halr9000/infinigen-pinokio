@@ -19,15 +19,15 @@ Generate editable landscapes, rooms, objects and materials with [Princeton Infin
 ## Start and explore
 
 1. Choose **Install** for a new installation or **Update** for an existing one. Choose **Start**, then **Open Web UI**.
-2. Click the preset name at the bottom. Choose a category and generator, adjust the seed or roll the dice for a new one. The sliders apply to the next generation.
-3. Open the aperture menu for a time estimate. For smaller assets, Draft, Standard and Fine request 512, 1024 and 2048 pixel color maps. For Princeton Nature the setting also controls refinement. Studio terrain uses a fixed grid.
-4. Click **Generate**. To prepare another scene, change the settings and choose **Queue job**. Creations lists active and waiting jobs first. Cancel individual jobs or clear all waiting jobs. A restart interrupts unfinished work.
+2. Click the preset name at the bottom. Choose a category and generator, adjust the seed or roll the dice for a new one. Hover over category, generator or population options to preview them in browsers with customizable pickers. The sliders apply to the next generation.
+3. Choose **Create → 3D scene** to see the new scene name, seed and estimated time. For smaller assets, Draft, Standard and Fine request 512, 1024 and 2048 pixel color maps. For Princeton Nature the setting also controls refinement. Studio terrain uses a fixed grid.
+4. Click **Generate 3D scene**. While Studio is busy, choose **Queue 3D scene** to add another. Creations lists active and waiting jobs first. Cancel individual jobs or clear all waiting jobs. A restart interrupts unfinished work.
 5. Inspect the finished model in 3D. Hover over Home for six fixed views. Open Creations to restore a previous job's settings.
 6. Downloads includes the GLB, Blender scene and any available preview. Logs, settings and terrain data stay in the job folder under app/outputs.
 
 ## Render the current view
 
-Open a model, frame it and choose **Render** beside History. The first frame follows your perspective or orthographic view. Blender uses the saved scene with its own lighting and shaders. The viewer sky and controls stay out of the result.
+Open a model, frame it and choose **Create → Image** or **Create → Video**. Check the scene name and estimated time. If you edited the preset, Create keeps that draft selected across all three tabs. Generate the draft first to frame it in 3D, or choose **Open** in the scene selector to render the model already in the viewer. After building a draft for Image or Video, frame the new scene and reopen **Create**. It remembers the output for that scene until you submit the render or reload Studio. Switching subjects leaves the draft intact. The first frame follows your perspective or orthographic view. Blender uses the saved scene with its own lighting and shaders. The viewer sky and controls stay out of the result.
 
 - **Still image** saves a PNG. Ultra uses a 3840 px long edge and up to 256 Cycles samples. The window shape sets the aspect ratio.
 - **Orbit** turns 45 degrees around the current focus point. **Push in** moves 30 percent closer, or zooms in for orthographic views. Both make a silent MP4 at 24 fps. Only the camera moves.
@@ -41,7 +41,7 @@ Each render enters the existing queue as a separate creation. It reads the origi
 
 ### Saved cameras and frame exports
 
-In **Render**, choose **Save**, name the camera and save it. Recall it from the camera menu for that scene. The pose, projection, move and export options return together. The current window sets the output aspect ratio. Deleting a camera leaves existing renders intact.
+In **Create → Image** or **Create → Video**, choose **Save**, name the camera and save it. Recall it from the camera menu for that scene. The pose, projection, move and export options return together. The current window sets the output aspect ratio. Deleting a camera leaves existing renders intact.
 
 Expand **Frame range & camera data** to choose the first and last frame, inclusive and starting at 1. The duration defines the full path at 24 fps. For example, frames 12–13 of a two-second orbit sample the original 48-frame move. Set both fields to the same number for one PNG.
 
@@ -53,7 +53,7 @@ The API supports GET, POST and DELETE on `/jobs/<scene>/cameras`. POST takes a n
 
 ### Ground truth data
 
-Choose **Render → Frame range & camera data → Depth, normals, IDs & flow**. This enables the ZIP automatically. For a quick check, select **Quick proof**, **Orbit** and frames 1–2. Open the finished job in Creations and download **Frames + cameras**. The API option is `annotations: true` on a camera render. It defaults to false.
+Choose **Create → Video → Frame range & camera data → Depth, normals, IDs & flow**. This enables the ZIP automatically. For a quick check, select **Quick proof**, **Orbit** and frames 1–2. Open the finished job in Creations and download **Frames + cameras**. The API option is `annotations: true` on a camera render. It defaults to false.
 
 Use each record in `cameras.json` to pair the PNG with its `passes` file. The NumPy arrays use the PNG dimensions, with the origin at the top left.
 
