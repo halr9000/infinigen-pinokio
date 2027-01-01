@@ -59,6 +59,13 @@
     <div id="ranges"></div>
     <label>Carve caves<input id="caves" type="checkbox"></label>
   </div>
+  <details id="batchOptions">
+    <summary>Generate a seed range</summary>
+    <div class="row"><label>Scenes<input id="batchCount" type="number" min="2" max="16" value="3" required></label>
+    <label>Step<input id="batchStep" type="number" min="1" max="2147483647" value="1" required></label></div>
+    <p id="batchRange" aria-live="polite"></p>
+    <button id="queueBatch">Queue batch</button>
+  </details>
   <div class="row"><button id="defaults">Reset preset</button><button id="apply" class="accent">Done</button></div>
 </aside>
 <aside id="guide" class="panel" hidden><svg viewBox="0 0 220 104" aria-hidden="true"></svg><strong></strong><p></p></aside>
@@ -99,7 +106,10 @@
   <p id="estimate" aria-live="polite"></p>
   <p id="detailHint"></p>
 </aside>
-<aside id="history" class="panel upper" hidden><h2>Creations</h2><button id="clearQueue" hidden>Clear waiting jobs</button><div id="list"></div></aside>
+<aside id="history" class="panel upper" hidden><h2>Creations</h2><details id="batchHistory" hidden><summary>Seed batches</summary>
+  <select id="batchId" aria-label="Batch date"></select>
+  <p id="batchSummary"></p><div class="row"><button id="batchAction"></button><a id="batchDownload">Manifest</a></div>
+</details><button id="clearQueue" hidden>Clear waiting jobs</button><div id="list"></div></aside>
 <aside id="files" class="panel upper" hidden><h2>Downloads</h2><div id="links"></div></aside>
 <aside id="help" class="panel upper" hidden>
   <h2>Controls</h2>

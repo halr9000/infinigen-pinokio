@@ -100,6 +100,50 @@ class StudioTests(unittest.TestCase):
                 self.assertTrue(np.all(flow[mask]==[-1,1]))
                 self.assertTrue(np.all(flow[~mask]==0))
 
+    def test_batch_validation_before_submission(self):
+        base = dict(recipe={"generator":"island","seed":5},count=3,step=2)
+        for patch_data in ({"count":17},{"step":0},{"count":True},{"step":2**31-1},
+                           {"overrides":{"9":{"water":100}}},{"overrides":{"6":{}}},
+                           {"overrides":{"7":{"generator":"island"}}}):
+            self.assertEqual(self.client.post("/batches",json={**base,**patch_data}).status_code,400)
+        self.assertEqual(list(self.folder.iterdir()),[])
+
+    def test_batch_queue_limit_without_partial_submission(self):
+        data = dict(recipe={"generator":"island"},count=2)
+        with patch.object(server,"waiting",[None]*63):
+            self.assertEqual(self.client.post("/batches",json=data).status_code,429)
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_batch_cancel_restart_and_resume(self):
+        data = dict(recipe={"generator":"island","seed":5},count=3,step=2,
+                    overrides={"7":{"water":4,"quality":"fine"}})
+        with patch.object(server.threading.Thread,"start"):
+            batch = self.client.post("/batches",json=data).json
+            url = "/batches/"+batch["id"]
+            jobs = [i["attempts"][0] for i in batch["items"]]
+            self.assertEqual(server.active,jobs[0])
+            self.assertEqual([item[0].name for item in server.waiting],jobs[1:])
+            self.assertEqual([i["recipe"]["seed"] for i in batch["items"]],[5,7,9])
+            self.assertEqual(batch["items"][1]["recipe"]["water"],4)
+            self.assertEqual(self.client.post(url+"/resume").json,batch)
+            other=self.client.post("/jobs",json={"generator":"island"}).json["id"]
+            self.client.post(url+"/cancel")
+            self.assertTrue(server.cancelled.is_set())
+            self.assertEqual([item[0].name for item in server.waiting],[other])
+            server.cancelled.clear()
+            server.active=None
+            server.waiting.clear()
+            self.assertEqual(self.client.get(url).json["items"][0]["state"],"Interrupted")
+            folder=self.folder/jobs[0]
+            for filename in ("scene.blend","view.glb"):
+                (folder/filename).touch()
+            (folder/"status.txt").write_text("Complete")
+            (self.folder/jobs[1]/"status.txt").write_text("Failed")
+            resumed=self.client.post(url+"/resume").json["items"]
+            self.assertEqual([len(i["attempts"]) for i in resumed],[1,2,2])
+            self.assertEqual([i["recipe"] for i in resumed],[i["recipe"] for i in batch["items"]])
+            self.assertEqual(self.client.get("/batches").json["ids"],[batch["id"]])
+
     def test_invalid_settings(self):
         for k,v in (("aspect","auto"), ("quality","max"), ("herd",19), ("trees",-1), ("birds",True),
                     ("caves","true"), ("water",96), ("erosion",61)):

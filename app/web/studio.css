@@ -145,3 +145,11 @@ body:has(#movie:not([hidden])) #caption{display:none}
 #renderView{position:sticky;bottom:0;box-shadow:0 0 0 5px #1b2222,0 12px 0 5px #1b2222}
 #shotPanel{scroll-padding-bottom:58px}
 #shotPanel input[type=number]{scroll-margin-bottom:55px}
+
+#batchOptions,#batchHistory{padding:10px 0;border-top:var(--border);margin:8px 0}
+#batchHistory summary,#batchOptions summary{cursor:pointer;font-size:13px}
+#batchOptions input{max-width:70px}
+#batchId{width:100%;margin-top:10px}
+#batchRange,#batchSummary{margin:6px 0}
+#queueBatch,#batchAction,#batchDownload{color:var(--lime);font-size:13px}
+#batchDownload{padding:6px}

@@ -415,14 +415,12 @@ def generators():
     return catalog
 
 
-@app.post("/estimate")
-@app.post("/jobs")
-def submit():
-    global active
-    data = request.get_json()
+def validate_scene(data):
     if not isinstance(data, dict):
         abort(400)
     name = data.get("generator")
+    if not isinstance(name,str):
+        abort(400)
     category = next((c for c in catalog if name in catalog[c]), None)
     seed = data.get("seed", 0)
     render = data.get("render", False)
@@ -458,27 +456,144 @@ def submit():
             settings[key]=v
         if type(relief) is not int or not 5 <= relief <= 200 or type(water) is not int or not 0 <= water <= 95:
             abort(400)
+    return settings
+
+
+def prepare_scene(settings):
+    name,seed = settings["generator"],settings["seed"]
+    category = next(c for c in catalog if name in catalog[c])
+    folder = outputs/(datetime.now().strftime("%Y%m%d-%H%M%S-%f")+f"-{name}-{seed}")
+    folder.mkdir()
+    if category == "Nature":
+        args = nature.recipe(folder,settings,qualities[settings["quality"]][0])
+    elif category == "Terrain":
+        args = [name,str(seed),str(folder),str(settings["relief"]),str(settings["water"])]
+    else:
+        args = [name] + {"Object":["object_demo"],"Material":["material_sphere"],"Scene":[]}[category]
+        args += ["--seed",str(seed),"--output",str(folder),"--save_blend"]
+    (folder/"settings.json").write_text(json.dumps(settings,indent=2))
+    (folder/"args.json").write_text(json.dumps(args))
+    return folder,args,settings
+
+
+def enqueue_scene(folder,args,settings):
+    if active:
+        waiting.append((folder,args,dict(settings,budget=round(sum(plan(settings).values())))))
+    else:
+        launch(folder,args,settings)
+
+
+@app.post("/estimate")
+@app.post("/jobs")
+def submit():
+    settings = validate_scene(request.get_json())
     if request.path == "/estimate":
         return {"seconds":round(sum(plan(settings).values()))}
     with lock:
-        job = datetime.now().strftime("%Y%m%d-%H%M%S-%f") + f"-{name}-{seed}"
-        folder = outputs / job
-        folder.mkdir()
-        if category == "Nature":
-            args = nature.recipe(folder, settings, qualities[quality][0])
-        elif category == "Terrain":
-            args = [name, str(seed), str(folder), str(relief), str(water)]
-        else:
-            args = [name] + {"Object": ["object_demo"], "Material": ["material_sphere"], "Scene": []}[category]
-            args += ["--seed", str(seed), "--output", str(folder), "--save_blend"]
-        (folder / "args.json").write_text(json.dumps(args))
-        (folder/"settings.json").write_text(json.dumps(settings,indent=2))
-        if active:
-            settings["budget"] = round(sum(plan(settings).values()))
-            waiting.append((folder,args,settings))
-        else:
-            launch(folder,args,settings)
-        return {"id": job, "position":len(waiting)}, 202
+        item = prepare_scene(settings)
+        enqueue_scene(*item)
+        return {"id":item[0].name,"position":len(waiting)},202
+
+
+BATCH_LIMIT = 16
+
+
+def batch_path(key):
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}",key):
+        abort(404)
+    return outputs/"batches"/(key+".json")
+
+
+def batch_status(path):
+    if not path.is_file():
+        abort(404)
+    batch = json.loads(path.read_text())
+    queued = {folder.name for folder,_,_ in waiting}
+    for item in batch["items"]:
+        job = item["attempts"][-1]
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+",job):
+            abort(400)
+        marker = outputs/job/"status.txt"
+        item["state"] = ("Running" if job==active else "Queued" if job in queued else
+                         marker.read_text() if marker.exists() else "Interrupted")
+        if item["state"]=="Complete" and not all((marker.parent/f).is_file() for f in ("scene.blend","view.glb")):
+            item["state"]="Missing"
+    return batch
+
+
+def queue_batch(path,batch):
+    entries = [item for item in batch["items"] if item.get("state") not in ("Complete","Running","Queued")]
+    if len(waiting)+len(entries)>64:
+        abort(429)
+    settings = [validate_scene(entry["recipe"]) for entry in entries]
+    prepared = []
+    for item,recipe in zip(entries,settings):
+        job = prepare_scene(recipe)
+        item["attempts"].append(job[0].name)
+        prepared.append(job)
+    for item in batch["items"]:
+        item.pop("state",None)
+    path.parent.mkdir(exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(batch,indent=2))
+    temp.replace(path)
+    for job in prepared:
+        enqueue_scene(*job)
+    return batch_status(path),202
+
+
+@app.post("/batches")
+def submit_batch():
+    data = request.get_json()
+    if not isinstance(data,dict) or not isinstance(data.get("recipe"),dict):
+        abort(400)
+    count,step = data.get("count"),data.get("step",1)
+    base = data["recipe"]
+    first = base.get("seed",0)
+    overrides = data.get("overrides",{})
+    if (type(first)!=int or type(count)!=int or not 1<=count<=BATCH_LIMIT or
+        type(step)!=int or not 1<=step<2**31 or not isinstance(overrides,dict)):
+        abort(400)
+    seeds = [first+i*step for i in range(count)]
+    if not overrides.keys() <= {str(seed) for seed in seeds}:
+        abort(400)
+    defaults = validate_scene(base)
+    items = []
+    for seed in seeds:
+        override = overrides.get(str(seed),{})
+        if not isinstance(override,dict) or not override.keys() <= defaults.keys()-{"seed","generator"}:
+            abort(400)
+        recipe = validate_scene({**base,**override,"seed":seed})
+        items.append(dict(recipe=recipe,attempts=[]))
+    with lock:
+        key = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        return queue_batch(batch_path(key),dict(id=key,version=1,items=items))
+
+
+@app.get("/batches")
+def list_batches():
+    return {"ids":sorted([p.stem for p in (outputs/"batches").glob("*.json")],reverse=True)}
+
+
+@app.get("/batches/<key>")
+@app.post("/batches/<key>/resume")
+@app.post("/batches/<key>/cancel")
+def manage_batch(key):
+    with lock:
+        path = batch_path(key)
+        batch = batch_status(path)
+        if request.method=="GET":
+            return batch
+        if request.path.endswith("/resume"):
+            return queue_batch(path,batch)
+        ids = {item["attempts"][-1] for item in batch["items"]}
+        if active in ids:
+            cancelled.set()
+        for item in waiting.copy():
+            if item[0].name in ids:
+                (item[0]/"status.txt").write_text("Cancelled")
+                waiting.remove(item)
+        return batch_status(path)
 
 
 @app.post("/jobs/<job>/cancel")

@@ -78,6 +78,25 @@ with zipfile.ZipFile("sequence.zip") as archive:
         print(frame["file"], data["depth"].shape, data["valid"].sum())
 ```
 
+### Seed batches
+
+In Scene settings, set the starting seed and expand **Generate a seed range**. Choose 2–16 scenes and a positive step. Check the listed seeds before choosing **Queue batch**. For example, seed 101 with a step of 2 and three scenes generates 101, 103 and 105. Studio runs one worker at a time. Batch submissions that would exceed 64 waiting jobs are rejected.
+
+Open **Creations → Seed batches** for progress, cancellation and the downloadable JSON manifest. **Cancel batch** stops only its running and queued jobs. **Resume unfinished** retries failed, cancelled or interrupted scenes and replaces missing results with new attempts. It skips completed scenes that still have their Blender and GLB files. A restart leaves unfinished jobs paused until you resume them.
+
+Use the same generator settings as a single job in the API. Overrides are keyed by seed. The manifest records the resolved recipe and every attempt ID. It does not guarantee identical output across different versions of the generator.
+
+```json
+{
+  "recipe": {"generator":"island","seed":101,"quality":"draft"},
+  "count":3,
+  "step":2,
+  "overrides":{"103":{"water":42}}
+}
+```
+
+Send the JSON to `POST /batches`. Use `GET /batches` to list IDs, `GET /batches/<id>` for a current manifest, and `POST /batches/<id>/cancel` or `POST /batches/<id>/resume` to manage the batch.
+
 ## Viewer
 
 New UI jobs skip still rendering. The API supports optional PNGs with `render: true` and an aspect of `16:9`, `9:16` or `1:1`. The UI uses wide framing for desktop Nature generation and portrait framing on narrow portrait phones.

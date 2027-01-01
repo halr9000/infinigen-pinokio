@@ -17,6 +17,7 @@ let queued=[],catalog,jobs=[],selected='',current,active='',mode='render',poll,s
 
 async function api(path,data){
  const res=await fetch(path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{cache:'no-store'})
+ if(res.status===429)throw Error('Queue full. Wait for a job to finish or use a smaller batch.')
  if(!res.ok)throw Error(res.status===409?'Another job is running. See History.':'Could not complete request ('+res.status+').')
  return res.json()
 }
@@ -117,6 +118,8 @@ const guidance={
  Scene:'Generate a furnished space or an arrangement of objects. Some presets build an entire house.',
  Object:'Study one generated asset from any angle.',
  Material:'Inspect a procedural finish wrapped around a sphere.',
+ batchCount:'Make 2 to 16 scenes using the current settings. The worker generates one at a time.',
+ batchStep:'Add this number to the seed for each scene. A step of 2 makes seeds 0, 2, 4 and so on.',
  seed:'Reuse this number with the same settings to repeat a layout. Roll the dice for a variation.',
  detail:'Terrain only skips planting. Light adds a few species. Full runs the more expensive population stages.',
  leaves:'Adds falling leaf particles to the full scene. The model captures a single frame.',
@@ -197,6 +200,7 @@ function category(name){
  preset()
 }
 function loadSettings(settings){
+ el("batchOptions").open=false
  if(!settings)return
  const kind=Object.keys(catalog).find(k=>catalog[k].includes(settings.generator))
  if(!kind)return
@@ -234,6 +238,7 @@ el('level').onchange=()=>{quality();explain(el('level'))}
 quality()
 el('dice').onclick=()=>{
  el('seed').value=crypto.getRandomValues(new Uint32Array(1))[0]%1000000
+ batchRange()
  notify('Seed '+el('seed').value)
 }
 function duration(seconds){
@@ -290,7 +295,46 @@ async function changeQueue(path){
  controls()
 }
 el('clearQueue').onclick=()=>changeQueue('/queue/clear').catch(fail)
+let batchVersion=0
+async function batchStatus(){
+ const key=el('batchId').value
+ if(!key)return
+ const version=++batchVersion
+ const {items}=await api('/batches/'+key)
+ if(version!==batchVersion)return
+ const done=items.filter(i=>i.state==='Complete').length
+ const busy=items.some(i=>['Queued','Running'].includes(i.state))
+ const first=items[0].recipe
+ el('batchSummary').textContent=title(first.generator)+' · Seeds '+first.seed+' – '+items.at(-1).recipe.seed+' · '+done+' of '+items.length+' complete'
+ const button=el('batchAction')
+ button.hidden=done===items.length
+ button.textContent=busy?'Cancel batch':'Resume unfinished'
+ button.onclick=async()=>{
+   button.disabled=true
+   try{
+     await changeQueue('/batches/'+key+(busy?'/cancel':'/resume'))
+     await batchStatus()
+   }catch(e){fail(e)}finally{button.disabled=false}
+ }
+ el('batchDownload').href='/batches/'+key
+ el('batchDownload').download=key+'.json'
+}
+async function loadBatches(){
+ const response=await fetch('/batches',{cache:'no-store'})
+ if(response.status===404){el('batchHistory').hidden=true;return}
+ if(!response.ok)throw Error('Could not load batch history.')
+ const {ids}=await response.json()
+ const list=el('batchId'),previous=list.value
+ el('batchHistory').hidden=!ids.length
+ if(ids.length){
+   list.replaceChildren(...ids.map(id=>new Option(id.slice(0,8)+' · '+id.slice(9,11)+':'+id.slice(11,13)+':'+id.slice(13,15),id)))
+   if(ids.includes(previous))list.value=previous
+   await batchStatus()
+ }
+}
+el('batchId').onchange=()=>batchStatus().catch(fail)
 function history(){
+ loadBatches().catch(fail)
  el('clearQueue').hidden=!queued.length
  const list=el('list')
  list.replaceChildren()
@@ -772,6 +816,39 @@ el('go').onclick=async()=>{
      notify(job.position?'Queued · '+job.position+' ahead':'Generating in the background')
    }else await select(job.id)
  }catch(e){el('go').disabled=false;fail(e)}
+}
+let batchTimer
+function batchRange(){
+ const first=+el('seed').value,count=+el('batchCount').value,step=+el('batchStep').value
+ const last=first+(count-1)*step
+ const valid=['seed','batchCount','batchStep'].every(id=>el(id).checkValidity())&&last<2147483648
+ el('queueBatch').disabled=!valid
+ const label=valid?'Seeds '+Array.from({length:count},(_,i)=>first+i*step).join(', '):'Choose 2–16 scenes and seeds below 2147483648.'
+ el('batchRange').textContent=label
+ clearTimeout(batchTimer)
+ if(!valid||!el('batchOptions').open)return
+ const timer=batchTimer=setTimeout(async()=>{
+   try{
+     const {seconds}=await api('/estimate',configuration())
+     if(timer===batchTimer)el('batchRange').textContent=label+' · About '+duration(count*seconds)+' plus queue time'
+   }catch{/* Keep the seed list visible without a timing sample. */}
+ },200)
+}
+el('batchOptions').ontoggle=batchRange
+el('edit').addEventListener('input',()=>{if(el('batchOptions').open)batchRange()})
+el('queueBatch').onclick=async()=>{
+ const button=el('queueBatch')
+ button.disabled=true
+ try{
+   const data={recipe:configuration(),count:+el('batchCount').value,step:+el('batchStep').value}
+   const batch=await api('/batches',data)
+   close()
+   el('batchId').replaceChildren(new Option(batch.id,batch.id))
+   el('batchHistory').open=true
+   if(!current)await select(batch.items[0].attempts[0])
+   else{syncJobs(await api('/jobs'));controls()}
+   notify(data.count+' scenes queued · See Creations')
+ }catch(e){fail(e)}finally{batchRange()}
 }
 function configuration(){
  const config={generator:el('gen').value,seed:+el('seed').value,render:false,
