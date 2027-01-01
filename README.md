@@ -4,7 +4,7 @@
 
 In Pinokio, download `https://github.com/halr9000/infinigen-pinokio.git`, then choose **Install** and **Start**. Allow several GB for dependencies. Try a Draft render, reopen it from History and check the GLB. [Report a problem](https://github.com/halr9000/infinigen-pinokio/issues/new) with your OS, GPU, generator, seed, quality, expected result and a redacted log excerpt. Remove usernames, paths and secrets first.
 
-Stop Studio before maintenance. **Update** pulls the current branch and reruns setup. **Reset dependencies** removes the Python environments and wildlife cache. Choose **Install** again to rebuild. Back up valuable work in `app/outputs` before maintenance.
+Stop Studio before maintenance. **Update** pulls the current branch and reruns setup. **Reset dependencies** removes the Python environments, viewer dependencies and wildlife cache. Choose **Install** again to rebuild. Back up valuable work in `app/outputs` before maintenance.
 
 ## Where this is going
 
@@ -21,7 +21,7 @@ Generate editable landscapes, rooms, objects and materials with [Princeton Infin
 3. Open the aperture menu to select a render quality and device. Draft uses 512 px and 8 samples, Standard uses 1024 px and 32 samples, and Fine uses 2048 px and 96 samples. Turn off Cycles to go straight to 3D.
 4. Click **Generate**. The time estimate uses stage budgets, up to five comparable local runs and Cycles progress. The first wildlife run builds reusable meshes. Each job runs separately and the studio accepts one job at a time.
 5. The finished render replaces the progress display. Select **3D** to inspect the model. Use History to reopen a creation and restore its settings. Older jobs may need a one-time GLB export and may lack saved controls.
-6. Use Downloads to save the Blender scene, GLB, render, terrain data or logs. Jobs stay under app/outputs. Reset removes app/env including cached wildlife and keeps your creations.
+6. Use Downloads to save the Blender scene, GLB, render, terrain data or logs. Jobs stay under app/outputs. Reset removes app/env and app/node_modules including cached wildlife and keeps your creations.
 
 ## Viewer
 
