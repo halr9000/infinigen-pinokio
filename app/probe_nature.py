@@ -1,42 +1,101 @@
-"""Developer probe for issue #1. Build only the CPU elements, outside site-packages."""
+"""Build isolated Windows CPU terrain libraries for the Nature integration tests."""
+import argparse
 import ctypes as c
 from importlib.util import find_spec
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+GROUPS = {
+    "utils": "FastNoiseLite",
+    "meshing": "utils uniform_mesher cube_spherical_mesher frontview_spherical_mesher",
+    "sdf_from_mesh": "sdf_from_mesh",
+    "surfaces": "sand sandstone chunkyrock cobble_stone cracked_ground dirt ice mountain mud snow soil stone",
+    "elements": "waterbody atmosphere ground landtiles mountains upsidedown_mountains voronoi_rocks warped_rocks",
+    "soil_machine": "SoilMachine",
+}
+ROOT = Path(sys.prefix) / "nature-probe/cpu"
 
-def build():
+
+def prepare(src, name):
+    code = (src / (name + ".cpp")).read_text()
+    if src.name == "elements":
+        header = (src / "header.h").read_text().replace('#include "core.cpp"', (src / "core.cpp").read_text())
+        code = code.replace('#include "header.h"', header)
+    # Zig builds serially. The mesher uses OpenMP pragmas but no runtime calls.
+    if src.name == "meshing":
+        code = code.replace('#include "visibility_test.cpp"', (src / "visibility_test.cpp").read_text())
+        code = code.replace('#include "utils.cpp"', (src / "utils.cpp").read_text())
+        code = code.replace("#include <omp.h>", "")
+    exports = []
+    def export(match):
+        exports.append(match[1])
+        return "__declspec(dllexport) " + match[0]
+    parts = code.split('extern "C" {')
+    for i in range(1, len(parts)):
+        body, end, rest = parts[i].partition("\n}")
+        body = re.sub(r"(?m)^[ \t]*(?:void|int) (\w+)\(", export, body)
+        parts[i] = body + end + rest
+    if not exports:
+        raise ValueError(f"No C exports for {name}")
+    return 'extern "C" {'.join(parts), exports
+
+
+def build_marching_cubes(zig, source, work):
+    import numpy
+    import sysconfig
+
+    pyx = source / "marching_cubes/_marching_cubes_lewiner_cy.pyx"
+    unit = Path(work) / "mc.c"
+    dll = Path(work) / "marching_cubes.dll"
+    py_lib = Path(sys.base_prefix) / "libs" / f"python{sys.version_info.major}{sys.version_info.minor}.lib"
+    subprocess.run([sys.executable, "-m", "cython", "-3", "--module-name",
+                    "infinigen.terrain.marching_cubes", str(pyx), "-o", str(unit)], check=True)
+    subprocess.run([str(zig), "cc", "-DMS_WIN64", "-O2", "-shared",
+                    "-I", sysconfig.get_path("include"), "-I", numpy.get_include(),
+                    str(unit), str(py_lib), "-o", str(dll)], cwd=work, check=True)
+    target = ROOT.parent / "marching_cubes.pyd"
+    shutil.copyfile(dll, target)
+    subprocess.run([sys.executable, "-c", "import marching_cubes as mc; print(mc.LutProvider)"],
+                   cwd=target.parent, check=True)
+
+
+def build(groups, glm):
     if sys.platform != "win32":
         raise SystemExit("This probe targets Windows")
-    src = Path(find_spec("infinigen").origin).parent / "terrain/source/cpu/elements"
+    base = Path(find_spec("infinigen").origin).parent / "terrain/source/cpu"
     zig = Path(find_spec("ziglang").origin).parent / "zig.exe"
-    out = Path(sys.prefix) / "nature-probe/cpu/elements"
-    out.mkdir(parents=True, exist_ok=True)
-    header = (src / "header.h").read_text().replace('#include "core.cpp"', (src / "core.cpp").read_text())
     with TemporaryDirectory() as work:
-        for name in ("waterbody", "atmosphere", "ground", "landtiles", "mountains",
-                     "upsidedown_mountains", "voronoi_rocks", "warped_rocks"):
-            code = (src / (name + ".cpp")).read_text().replace('#include "header.h"', header)
-            for signature in ("void init(", "void call(", "void cleanup(", "int get_version("):
-                if code.count(signature) != 1:
-                    raise ValueError(f"Unexpected upstream ABI for {name} at {signature}")
-                code = code.replace(signature, "__declspec(dllexport) " + signature)
-            unit = Path(work) / (name + ".cpp")
-            unit.write_text(code)
-            dll = out / (name + ".dll")
-            subprocess.run([str(zig), "c++", "-std=c++17", "-O2", "-fwrapv", "-shared",
-                            "-I", str(src), str(unit), "-o", str(dll)], cwd=work, check=True)
-            lib = c.CDLL(str(dll))
-            for symbol in ("init", "call", "cleanup", "get_version"):
-                getattr(lib, symbol)
-            if lib.get_version() != 1:
-                raise ValueError(f"Unexpected version for {name}")
-            if name == "waterbody":
-                check_water(lib)
-            print(name, "OK", flush=True)
-
+        ROOT.mkdir(parents=True, exist_ok=True)
+        if "meshing" in groups:
+            build_marching_cubes(zig, base.parent.parent, work)
+        for group in groups:
+            src = base / group
+            out = ROOT / group
+            out.mkdir(parents=True, exist_ok=True)
+            flags = []
+            if group == "soil_machine":
+                if not glm or not (glm / "glm/glm.hpp").exists():
+                    raise SystemExit("Pass --glm PATH to the pinned GLM checkout")
+                flags = ["-I", str(glm.resolve())]
+            for name in GROUPS[group].split():
+                code, exports = prepare(src, name)
+                unit = Path(work) / (name + ".cpp")
+                unit.write_text(code)
+                dll = out / (name + ".dll")
+                subprocess.run([str(zig), "c++", "-std=c++17", "-D_USE_MATH_DEFINES", "-O2", "-fwrapv", "-shared",
+                                "-I", str(src), *flags, str(unit), "-o", str(dll)], cwd=work, check=True)
+                lib = c.CDLL(str(dll))
+                for symbol in exports:
+                    getattr(lib, symbol)
+                if group == "elements" and lib.get_version() != 1:
+                    raise ValueError(f"Unexpected version for {name}")
+                if name == "waterbody":
+                    check_water(lib)
+                print(group, name, "OK", len(exports), flush=True)
 
 def check_water(lib):
     # A flat surface at z=2 should return signed distances above and below it.
@@ -57,4 +116,8 @@ def check_water(lib):
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--glm", type=Path)
+    parser.add_argument("--groups", nargs="+", choices=GROUPS)
+    args = parser.parse_args()
+    build(args.groups or [g for g in GROUPS if g != "soil_machine" or args.glm], args.glm)

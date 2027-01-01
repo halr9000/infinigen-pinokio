@@ -47,6 +47,12 @@
   <label>Category<select id="kind"></select></label>
   <label>Generator<select id="gen"></select></label>
   <label>Seed<input type="number" id="seed" min="0" max="2147483647" required value="0"></label>
+  <div id="princeton" hidden>
+    <label>Population<select id="detail"><option value="light">Light</option><option value="full">Full recipe</option><option value="terrain">Terrain only</option></select></label>
+    <label id="leafRow" hidden>Falling leaves<input id="leaves" type="checkbox"></label>
+    <p id="recipeHint"></p>
+    <p id="buildHint" hidden>First run downloads and builds the Windows terrain tools. Allow several extra minutes.</p>
+  </div>
   <div id="nature">
     <div id="ranges"></div>
     <label>Carve caves<input id="caves" type="checkbox"></label>

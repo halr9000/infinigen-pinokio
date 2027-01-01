@@ -9,7 +9,11 @@ backend = sys.argv[2]
 bpy.ops.wm.open_mainfile(filepath=str(folder / "scene.blend"), use_scripts=False)
 scene = bpy.context.scene
 scene.camera = scene.camera or next(o for o in scene.objects if o.type == "CAMERA")
-scene.frame_set(0)
+native = "OpaqueTerrain_fine" in scene.objects
+scene.frame_set(scene.frame_start if native else 0)
+if native:
+    from nature_camera import frame_forest
+    frame_forest(folder, scene)
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
 if backend != "CPU":
@@ -28,6 +32,9 @@ if backend != "CPU":
 print("Rendering with Blender", bpy.app.version_string, backend, flush=True)
 size, samples = map(int, sys.argv[3:5]) if len(sys.argv) >= 5 else (512, 8)
 scene.cycles.samples = samples
+if native:
+    scene.cycles.denoiser = "OPENIMAGEDENOISE"
+    scene.cycles.adaptive_min_samples = min(4, samples)
 scene.cycles.use_denoising = True
 aspect = sys.argv[5] if len(sys.argv)>5 else "16:9"
 short = size*9//16

@@ -53,6 +53,51 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(server.plan(settings)["Rendering"],7)
         self.assertNotEqual(server.plan(dict(settings,quality="fine"))["Rendering"],7)
 
+    def test_nature_input_validation(self):
+        with patch.dict(server.catalog, Nature=list(server.nature.RECIPES)):
+            for data in ({"detail":"../bad"}, {"detail":[]}, {"leaves":1}, {"leaves":True}):
+                response = self.client.post("/jobs", json={"generator":"nature_desert", **data})
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_nature_job_and_downloads(self):
+        with patch.dict(server.catalog, Nature=list(server.nature.RECIPES)), \
+             patch.object(server.nature, "ready", return_value=False), \
+             patch.object(server.threading.Thread, "start"):
+            payload = dict(generator="nature_forest", seed=8, aspect="9:16", detail="light")
+            response = self.client.post("/jobs", json=payload)
+            self.assertEqual(response.status_code, 202)
+            job = response.json["id"]
+            folder = self.folder/job
+            self.assertEqual(server.progress["stage"], server.nature.SETUP)
+            commands = json.loads((folder/"args.json").read_text())
+            for stage in [server.nature.COARSE, server.nature.FINE]:
+                self.assertIn("forest.gin", commands[stage])
+                self.assertIn("compose_nature.trees_chance=1.0", commands[stage])
+                self.assertIn("execute_tasks.generate_resolution=(288,512)", commands[stage])
+            (folder/"coarse").mkdir()
+            (folder/"coarse/scene.blend").touch()
+            (folder/"scene.blend").write_bytes(b"test")
+            (folder/"run.log").write_text("Searching for camera viewpoints: 42/100 [00:08]")
+            server.progress.update(stage=server.nature.COARSE)
+            result = self.client.get("/jobs/"+job).json
+            self.assertEqual(result["settings"]["detail"], "light")
+            self.assertIn("42/100", result["progress"]["stage"])
+            self.assertIn("scene.blend", result["files"])
+            self.assertNotIn("coarse/scene.blend", result["files"])
+            with self.client.get(f"/files/{job}/scene.blend") as download:
+                self.assertEqual(download.data, b"test")
+
+    def test_full_and_terrain_are_separate(self):
+        for detail in ("full", "terrain"):
+            settings = dict(generator="nature_desert", seed=42, aspect="16:9",
+                            detail=detail, leaves=detail=="full")
+            commands = server.nature.recipe(self.folder, settings, 1024)
+            coarse = commands[server.nature.COARSE]
+            self.assertIn("desert.gin", coarse)
+            self.assertEqual("no_assets.gin" in coarse, detail=="terrain")
+            self.assertEqual("compose_nature.leaf_particles_chance=0.0" in coarse, detail=="terrain")
+
 
 if __name__ == "__main__":
     unittest.main()

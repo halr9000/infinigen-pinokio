@@ -14,6 +14,8 @@ from pathlib import Path
 from flask import Flask, abort, request, send_from_directory
 from waitress import create_server
 
+import nature_jobs as nature
+
 app = Flask(__name__, static_folder="web", static_url_path="/web")
 app.config.update(MAX_CONTENT_LENGTH=4096, TRUSTED_HOSTS=["localhost", "127.0.0.1"])
 root = Path(__file__).resolve().parent
@@ -24,6 +26,8 @@ terrain_defaults = {"alpine_lake": (95, 34), "mountain_range": (105, 0),
                     "forest_valley": (85, 21), "karst_caves": (100, 0),
                     "island": (80, 65), "sand_dunes": (25, 0)}
 catalog = {"Terrain": list(terrain_defaults)}
+if sys.platform == "win32":
+    catalog["Nature"] = list(nature.RECIPES)
 for entry in json.loads(manifest.read_text(encoding="utf8")):
     category = entry["category"]
     name = entry["name"].split(".")[-1]
@@ -53,16 +57,24 @@ def plan(settings):
         stages["Building bird asset"] = 30
     if terrain and settings["herd"] and not (Path(sys.prefix)/"herbivore.npz").exists():
         stages["Building herd asset"] = 55
-    stages["Generating scene"] = (5 + 8*settings["caves"] + settings["trees"]/25 if terrain
-        else 150 if name.startswith("house") else 40 if "room" in name else 9)
-    stages["Preparing 3D view"] = 4 if terrain else 12
+    native = name in nature.RECIPES
+    if native:
+        stages = nature.stages(settings)
+    elif terrain:
+        stages["Generating scene"] = 5 + 8*settings["caves"] + settings["trees"]/25
+    else:
+        stages["Generating scene"] = 150 if name.startswith("house") else 40 if "room" in name else 9
+    stages["Preparing 3D view"] = 15 if native else 4 if terrain else 12
     if settings["render"]:
-        stages["Rendering"] = (6 if terrain else 16) * {"draft":1,"standard":3,"fine":18}[settings["quality"]] * (4 if settings["backend"]=="CPU" else 1)
+        base = 10 if native else 6 if terrain else 16
+        stages["Rendering"] = base * {"draft":1,"standard":3,"fine":18}[settings["quality"]] * (4 if settings["backend"]=="CPU" else 1)
     matches = []
     for p in sorted(outputs.glob("*/timing.json"), reverse=True)[:80]:
         try:
             prev = json.loads((p.parent/"settings.json").read_text())
-            if (prev.get("aspect","1:1")=="1:1") == (settings.get("aspect","1:1")=="1:1") and all(prev.get(k)==settings.get(k) for k in ("generator","quality","backend","caves","render")):
+            same_shape = (prev.get("aspect","1:1")=="1:1") == (settings.get("aspect","1:1")=="1:1")
+            keys = ("generator","quality","backend","caves","render","detail","leaves")
+            if same_shape and all(prev.get(k)==settings.get(k) for k in keys):
                 matches.append(json.loads(p.read_text()))
         except (OSError, ValueError):
             continue
@@ -83,6 +95,8 @@ def current_progress(tail):
     left = sum(list(stages.values())[index+1:])
     estimate = stages[stage]
     label = stage
+    if stage in (nature.COARSE, nature.FINE):
+        label = nature.label(stage, tail)
     if stage == "Generating scene":
         tokens = ("Thermal erosion","Carving caves","Placing woodland","Placing flight group",
                   "Placing herd","Building landscape mesh","Sampling Infinigen Nature fields")
@@ -111,7 +125,7 @@ gpu = json.loads(report.read_text()) if report.exists() and python_gpu.exists() 
 
 @app.get("/device")
 def device():
-    return {"gpu": gpu.get("name"), "backend": "CUDA" if gpu.get("available") else "CPU"}
+    return {"nature_ready": nature.ready(), "gpu": gpu.get("name"), "backend": "CUDA" if gpu.get("available") else "CPU"}
 
 
 def preview(folder, log, backend, quality, aspect):
@@ -138,7 +152,16 @@ def run(folder, args, settings, view_only=False):
     timing = {}
     try:
         with (folder / ("view.log" if view_only else "run.log")).open("wb") as log:
-            engine = ["terrain.py"] if args[0] in terrain_defaults else ["-m", "infinigen2.generate"]
+            commands = {"Preparing 3D view": ["export_view.py", folder]}
+            if settings.get("generator") in nature.RECIPES:
+                commands.update(args)
+            elif not view_only:
+                engine = ["terrain.py"] if settings["generator"] in terrain_defaults else ["-m", "infinigen2.generate"]
+                commands.update({
+                    "Building bird asset": ["wildlife_asset.py", "bird"],
+                    "Building herd asset": ["wildlife_asset.py", "herbivore"],
+                    "Generating scene": [*engine, *args],
+                })
             for stage in progress["stages"]:
                 with lock:
                     progress.update(stage=stage,since=time.monotonic())
@@ -147,10 +170,9 @@ def run(folder, args, settings, view_only=False):
                     used = preview(folder, log, backend, settings["quality"], settings["aspect"])
                     (folder / "renderer.txt").write_text(used if used == backend else "CPU fallback")
                 else:
-                    command = {"Building bird asset":["wildlife_asset.py","bird"],
-                               "Building herd asset":["wildlife_asset.py","herbivore"],
-                               "Generating scene":[*engine,*args],
-                               "Preparing 3D view":["export_view.py", folder]}[stage]
+                    command = commands[stage]
+                    log.write(f"\n--- {stage} ---\n".encode())
+                    log.flush()
                     subprocess.run([sys.executable,"-u",*command],cwd=root,stdout=log,
                                    stderr=subprocess.STDOUT,env=dict(os.environ,PYTHONUTF8="1"),check=True)
                 timing[stage] = time.monotonic()-progress["since"]
@@ -221,6 +243,12 @@ def submit():
         abort(400)
     if not category or type(seed) is not int or not 0 <= seed < 2**31 or type(render) is not bool:
         abort(400)
+    if category == "Nature":
+        detail = data.get("detail", "light")
+        leaves = data.get("leaves", False)
+        if detail not in nature.DETAILS or type(leaves) is not bool or (leaves and detail != "full"):
+            abort(400)
+        settings.update(detail=detail, leaves=leaves)
     if category == "Terrain":
         height, sea = terrain_defaults[name]
         relief = data.get("relief", height)
@@ -241,7 +269,9 @@ def submit():
         job = datetime.now().strftime("%Y%m%d-%H%M%S-%f") + f"-{name}-{seed}"
         folder = outputs / job
         folder.mkdir()
-        if category == "Terrain":
+        if category == "Nature":
+            args = nature.recipe(folder, settings, qualities[quality][0])
+        elif category == "Terrain":
             args = [name, str(seed), str(folder), str(relief), str(water)]
         else:
             args = [name] + {"Object": ["object_demo"], "Material": ["material_sphere"], "Scene": []}[category]
@@ -275,10 +305,18 @@ def status(job):
     with lock:
         details = current_progress(tail) if active==job else None
     config = folder/"settings.json"
-    return {"state": state, "progress":details, "settings":json.loads(config.read_text()) if config.exists() else None,
+    settings = json.loads(config.read_text()) if config.exists() else None
+    # Native stages leave intermediate assets and links under coarse/. Keep
+    # them out of the transfer list and avoid traversing them on every poll.
+    if settings and settings.get("generator") in nature.RECIPES:
+        files = [folder/name for name in ("Camera/0000.png", "scene.blend", "view.glb",
+                 "settings.json", "run.log", "view.log", "polycounts.txt", "timing.json", "args.json")]
+    else:
+        files = folder.rglob("*")
+    return {"state": state, "progress":details, "settings":settings,
             "renderer": renderer.read_text() if renderer.exists() else None,
             "log": tail, "files": [p.relative_to(folder).as_posix()
-            for p in folder.rglob("*") if p.is_file()]}
+            for p in files if p.is_file()]}
 
 
 @app.get("/files/<path:name>")

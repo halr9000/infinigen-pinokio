@@ -1,6 +1,6 @@
 # Infinigen Studio for Pinokio · Alpha
 
-**Testers welcome.** This unofficial Windows alpha lets you generate a room, inspect it in 3D and keep the editable Blender scene. Try one of the six landscapes to explore terrain. Those presets combine selected Princeton kernels with Studio’s own terrain and ecology code. Full Infinigen Nature is still in development.
+**Testers welcome.** This unofficial Windows alpha lets you generate a room, inspect it in 3D and keep the editable Blender scene. Choose Princeton Nature for the original Desert and Forest pipelines or Studio terrain for six quick landscapes.
 
 In Pinokio, download `https://github.com/halr9000/infinigen-pinokio.git`, then choose **Install** and **Start**. Allow several GB for dependencies. Try a Draft render, reopen it from History and check the GLB. [Report a problem](https://github.com/halr9000/infinigen-pinokio/issues/new) with your OS, GPU, generator, seed, quality, expected result and a redacted log excerpt. Remove usernames, paths and secrets first.
 
@@ -8,7 +8,9 @@ Stop Studio before maintenance. **Update** pulls the current branch and reruns s
 
 ## Where this is going
 
-First we want a desert built by Princeton’s original Nature pipeline on native Windows, from coarse terrain through a rendered, reopenable scene. Then come the other biomes, ecology, indoor layout solving, asset controls, cameras, datasets and simulation exports. See the [scope audit](INFINIGEN-SCOPE.md), [inventory](INFINIGEN-INVENTORY.csv), [milestones](https://github.com/halr9000/infinigen-pinokio/milestones) and [engineering conventions](docs/agents/README.md).
+The native Windows port now generates a complete Princeton desert. Next we plan to test more seeds and biomes, then tackle ecology controls, indoor layout solving, cameras, datasets and simulation exports. See the [scope audit](INFINIGEN-SCOPE.md), [inventory](INFINIGEN-INVENTORY.csv), [milestones](https://github.com/halr9000/infinigen-pinokio/milestones) and [engineering conventions](docs/agents/README.md).
+
+[Native Nature engineering notes](docs/native-nature.md) cover builds and the upstream command-line recipe.
 
 ## What runs locally
 
@@ -29,9 +31,21 @@ In Render settings, Auto uses 16:9 by default and 9:16 on portrait screens up to
 
 Left drag to orbit, right drag or Shift + drag to pan, scroll or pinch to zoom. Double-click a surface to focus. Click the compass to return to the scene camera or drag it to orbit. The binoculars cycle between wildlife groups when present. Press A to fit, O for orthographic and F for fullscreen. Press Escape or double-click the canvas to leave fullscreen.
 
-The browser loads Three.js and Lucide locally. The GLB is a static view of the evaluated geometry. Landscapes carry vertex colors. Indoor scenes, objects and materials use a neutral clay preview because their procedural shaders do not translate reliably to glTF. Use Render for the finished appearance. Moving the viewer camera leaves the saved scene and its render unchanged.
+The browser loads Three.js and Lucide locally. The GLB is a static view of the evaluated geometry. Studio terrain carries vertex colors. Princeton Nature uses a simplified clay model for browser navigation. Indoor scenes, objects and materials use a neutral clay preview because their procedural shaders do not translate reliably to glTF. Use Render for the finished appearance. Moving the viewer camera leaves the saved scene and its render unchanged.
 
-## Nature
+## Princeton Nature on Windows
+
+Open the preset menu, choose **Princeton Nature**, then **Desert** or **Forest**. Try seed 0 with Draft quality and Light population first. Studio builds the native tools on the first Nature job after install or reset. This requires internet access and can add several minutes. The build uses the local Studio environment and leaves the installed Princeton package untouched.
+
+- **Light** uses the original terrain with a smaller selection of trees or cacti. Density and camera placement vary with the seed.
+- **Full recipe** runs the biome with Princeton’s simple.gin settings. Falling leaves are optional. Some generators are disabled by that upstream preset, including creatures.
+- **Terrain only** runs the upstream no_assets.gin variant for landforms and materials.
+
+Allow several GB of free disk space. Full runs can take tens of minutes. The progress display estimates each stage from previous comparable jobs when available. Use the PNG for the camera view and scene.blend for detailed geometry. The GLB uses a coarser landscape and simplified plants to keep navigation responsive. Light Forest raises the preview camera above nearby foliage. The Blender file retains the original camera. Terrain generation uses the CPU. The device setting controls Cycles rendering.
+
+The API accepts `nature_desert` or `nature_forest` as the generator, `detail` of `light` (default), `full` or `terrain`, and an optional Boolean `leaves` for full population. Check `GET /catalog` for the Nature category and `GET /device` for `nature_ready`. The first Nature job builds missing components automatically.
+
+## Studio terrain
 
 Choose Alpine Lake, Forest Valley, Mountain Range, Island, Karst Caves or Sand Dunes. Relief sets the vertical range in metres. Water sets a percentage of that range. Zero removes water. Erosion moves surface material downhill across steep edges. Woodland uses slope, moisture and elevation to distribute firs. Herd size is a target and depends on dry, gently sloping habitat.
 

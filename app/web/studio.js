@@ -3,7 +3,7 @@ const el=id=>document.getElementById(id)
 const $=selector=>document.querySelectorAll(selector)
 const body=document.body
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
-const title=s=>s.replace(/^room_(?=.+_rand$)/,'').replace(/_rand$/,'').replace('livingroom','living_room').replace('diningroom','dining_room').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase())
+const title=s=>s.replace(/^nature_/, 'princeton_').replace(/^room_(?=.+_rand$)/,'').replace(/_rand$/,'').replace('livingroom','living_room').replace('diningroom','dining_room').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase())
 const time=t=>Math.floor(t/60)+':'+String(t%60).padStart(2,'0')
 const names=id=>id.split('-').slice(3,-1).join('-')
 const file=(id,path)=>'/files/'+encodeURIComponent(id)+'/'+path.split('/').map(encodeURIComponent).join('/')
@@ -102,20 +102,32 @@ for(const [id,name,min,max,unit] of ranges){
  el('ranges').append(label)
  el(id).oninput=()=>label.lastElementChild.value=el(id).value+unit
 }
+function describeRecipe(){
+ const full=el('detail').value==='full'
+ el('leafRow').hidden=!full
+ const light=el('gen').value==='nature_forest'?'Trees':'Scattered cacti'
+ el('recipeHint').textContent=full?'Full population with the Princeton simple preset. Allow 20 minutes or more and several GB of disk space.':
+   el('detail').value==='terrain'?'Landforms and surface materials without vegetation.':light+' on Princeton terrain. Generation takes several minutes.'
+}
+el('detail').onchange=describeRecipe
 function preset(settings={}){
  const name=el('gen').value
  const values=defaults[name]
  el('nature').hidden=!values
+ el('princeton').hidden=el('kind').value!=='Nature'
+ el('detail').value=settings.detail||'light'
+ el('leaves').checked=settings.leaves??false
+ describeRecipe()
  if(values){
    ranges.forEach(([id],i)=>{el(id).value=settings[id]??values[i];el(id).oninput()})
    el('caves').checked=settings.caves??values[6]
  }
- el('preset').textContent=title(name)
+ el('preset').textContent=title(name.replace(/^nature_/,''))
 }
 function category(name){
  const k=el('kind').value
  const names=catalog[k].slice().sort()
- el('gen').replaceChildren(...names.map(n=>new Option(title(n),n)))
+ el('gen').replaceChildren(...names.map(n=>new Option(title(n.replace(/^nature_/,'')),n)))
  el('gen').value=name||{Scene:'room_livingroom_rand',Object:'sofa_rand',Material:'bricks_rand'}[k]||names[0]
  preset()
 }
@@ -127,6 +139,7 @@ function loadSettings(settings){
  category(settings.generator)
  preset(settings)
  el('seed').value=settings.seed
+ if(settings.aspect)el('aspect').value=settings.aspect
  if(settings.quality)el('level').value=settings.quality
  if(settings.backend&&[...el('backend').options].some(o=>o.value===settings.backend))el('backend').value=settings.backend
  el('render').checked=settings.render??true
@@ -251,7 +264,8 @@ function controls(){
  el('model').disabled=!current?.files.includes('scene.blend')||current.state==='Running'
  el('model').setAttribute('aria-pressed',String(is3d))
  el('still').setAttribute('aria-pressed',String(!is3d))
- el('model').title=current&&!current.files.includes('terrain.json')?'Clay model · use Render for procedural materials':'Interactive 3D model'
+ el('model').title=current?.settings?.detail?'Simplified landscape · open the Blender file for full detail':
+   current&&!current.files.includes('terrain.json')?'Clay model · use Render for procedural materials':'Interactive 3D model'
  el('go').disabled=!!active
  el('go').querySelector('span').textContent=active?'Working…':'Generate'
  el('tools').hidden=!current||current.state==='Running'||current.state==='Failed'&&!current.files.includes('scene.blend')
@@ -368,6 +382,7 @@ async function select(id,restore=false,viewJob=false){
      restore=false
    }
    controls()
+   if(job.settings?.detail&&job.state==='Complete')el('buildHint').hidden=true
    if(panel==='files')downloads()
    el('title').textContent=title(names(id))
    el('subtitle').textContent=['Seed '+id.split('-').at(-1),job.renderer,job.settings?.render?title(job.settings.quality):null].filter(Boolean).join('  ·  ')
@@ -410,6 +425,10 @@ el('go').onclick=async()=>{
  close()
  const config={generator:el('gen').value,seed:+el('seed').value,render:el('render').checked,
                backend:el('backend').value,quality:el('level').value,aspect:aspect()}
+ if(el('kind').value==='Nature'){
+   config.detail=el('detail').value
+   config.leaves=config.detail==='full'&&el('leaves').checked
+ }
  if(el('kind').value==='Terrain'){
    for(const [id] of ranges)config[id]=+el(id).value
    config.caves=el('caves').checked
@@ -424,7 +443,10 @@ async function init(){
  const [c,d,info]=await Promise.all([api('/catalog'),api('/device'),api('/jobs')])
  catalog=c
  if(d.backend==='CUDA')el('backend').add(new Option(d.gpu+' · CUDA','CUDA',true,true),0)
- for(const k of ['Terrain','Scene','Object','Material'])el('kind').add(new Option(k==='Scene'?'Indoor scenes':k,k))
+ el('buildHint').hidden=d.nature_ready
+ for(const k of ['Terrain','Nature','Scene','Object','Material']){
+   if(c[k])el('kind').add(new Option(({Terrain:'Studio terrain',Nature:'Princeton Nature',Scene:'Indoor scenes'})[k]||k,k))
+ }
  category()
  jobs=info.jobs
  active=info.active
