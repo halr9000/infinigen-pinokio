@@ -1,4 +1,16 @@
-# Infinigen Studio for Pinokio
+# Infinigen Studio for Pinokio · Alpha
+
+**Testers welcome.** This unofficial Windows alpha lets you generate a room, inspect it in 3D and keep the editable Blender scene. Try one of the six landscapes to explore terrain. Those presets combine selected Princeton kernels with Studio’s own terrain and ecology code. Full Infinigen Nature is still in development.
+
+In Pinokio, download `https://github.com/halr9000/infinigen-pinokio.git`, then choose **Install** and **Start**. Allow several GB for dependencies. Try a Draft render, reopen it from History and check the GLB. [Report a problem](https://github.com/halr9000/infinigen-pinokio/issues/new) with your OS, GPU, generator, seed, quality, expected result and a redacted log excerpt. Remove usernames, paths and secrets first.
+
+Stop Studio before maintenance. **Update** pulls the current branch and reruns setup. **Reset dependencies** removes the Python environments and wildlife cache. Choose **Install** again to rebuild. Back up valuable work in `app/outputs` before maintenance.
+
+## Where this is going
+
+First we want a desert built by Princeton’s original Nature pipeline on native Windows, from coarse terrain through a rendered, reopenable scene. Then come the other biomes, ecology, indoor layout solving, asset controls, cameras, datasets and simulation exports. See the [scope audit](INFINIGEN-SCOPE.md), [inventory](INFINIGEN-INVENTORY.csv), [milestones](https://github.com/halr9000/infinigen-pinokio/milestones) and [engineering conventions](docs/agents/README.md).
+
+## What runs locally
 
 Generate editable landscapes, rooms, objects and materials with [Princeton Infinigen](https://github.com/princeton-vl/infinigen). Pinokio installs Python 3.11, Infinigen 1.27.0 and Blender 4.2 through its Python module. You can use the studio without opening desktop Blender or WSL. The launcher runs natively on Windows. Linux and macOS builds remain untested.
 
@@ -68,4 +80,3 @@ curl http://127.0.0.1:57096/catalog
 curl -H 'Content-Type: application/json' -d '{"generator":"bricks_rand","seed":2}' http://127.0.0.1:57096/jobs
 curl http://127.0.0.1:57096/jobs
 ```
-
