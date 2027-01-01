@@ -1,0 +1,9 @@
+{
+  "name": "infinigen-studio",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "lucide": "0.468.0",
+    "three": "0.180.0"
+  }
+}

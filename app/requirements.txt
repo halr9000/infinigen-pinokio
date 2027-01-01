@@ -1,0 +1,12 @@
+infinigen==1.27.0
+Flask>=3.1,<4
+waitress==3.0.2
+ziglang==0.13.0
+scikit-image==0.25.2
+gin-config==0.5.0
+geomdl
+psutil
+scikit-learn==1.6.1
+einops
+numba==0.61.2
+fast-simplification==0.1.12

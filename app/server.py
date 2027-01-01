@@ -1,0 +1,292 @@
+import json
+import os
+import subprocess
+import sys
+import threading
+import traceback
+import re
+import time
+import statistics
+from datetime import datetime
+from importlib.util import find_spec
+from pathlib import Path
+
+from flask import Flask, abort, request, send_from_directory
+from waitress import create_server
+
+app = Flask(__name__, static_folder="web", static_url_path="/web")
+app.config.update(MAX_CONTENT_LENGTH=4096, TRUSTED_HOSTS=["localhost", "127.0.0.1"])
+root = Path(__file__).resolve().parent
+outputs = root / "outputs"
+outputs.mkdir(exist_ok=True)
+manifest = Path(find_spec("infinigen2").origin).with_name("manifest.json")
+terrain_defaults = {"alpine_lake": (95, 34), "mountain_range": (105, 0),
+                    "forest_valley": (85, 21), "karst_caves": (100, 0),
+                    "island": (80, 65), "sand_dunes": (25, 0)}
+catalog = {"Terrain": list(terrain_defaults)}
+for entry in json.loads(manifest.read_text(encoding="utf8")):
+    category = entry["category"]
+    name = entry["name"].split(".")[-1]
+    if category in ("Scene", "Object", "Material") and name.endswith("_rand"):
+        catalog.setdefault(category, []).append(name)
+
+lock = threading.Lock()
+active = None
+progress = {}
+qualities = {"draft": (512,8), "standard": (1024,32), "fine": (2048,96)}
+
+
+@app.get("/vendor/<path:name>")
+def vendor(name):
+    if name == "lucide.js":
+        return send_from_directory(root/"node_modules/lucide/dist/umd", "lucide.min.js")
+    if name.startswith(("build/", "examples/jsm/")) and name.endswith(".js"):
+        return send_from_directory(root/"node_modules/three", name)
+    abort(404)
+
+
+def plan(settings):
+    name = settings["generator"]
+    terrain = name in terrain_defaults
+    stages = {}
+    if terrain and settings["birds"] and not (Path(sys.prefix)/"bird.npz").exists():
+        stages["Building bird asset"] = 30
+    if terrain and settings["herd"] and not (Path(sys.prefix)/"herbivore.npz").exists():
+        stages["Building herd asset"] = 55
+    stages["Generating scene"] = (5 + 8*settings["caves"] + settings["trees"]/25 if terrain
+        else 150 if name.startswith("house") else 40 if "room" in name else 9)
+    stages["Preparing 3D view"] = 4 if terrain else 12
+    if settings["render"]:
+        stages["Rendering"] = (6 if terrain else 16) * {"draft":1,"standard":3,"fine":18}[settings["quality"]] * (4 if settings["backend"]=="CPU" else 1)
+    matches = []
+    for p in sorted(outputs.glob("*/timing.json"), reverse=True)[:80]:
+        try:
+            prev = json.loads((p.parent/"settings.json").read_text())
+            if (prev.get("aspect","1:1")=="1:1") == (settings.get("aspect","1:1")=="1:1") and all(prev.get(k)==settings.get(k) for k in ("generator","quality","backend","caves","render")):
+                matches.append(json.loads(p.read_text()))
+        except (OSError, ValueError):
+            continue
+        if len(matches) >= 5:
+            break
+    for stage in stages:
+        values = [m[stage] for m in matches if stage in m]
+        if values:
+            stages[stage] = statistics.median(values)
+    return stages
+
+
+def current_progress(tail):
+    now = time.monotonic()
+    stage, stages = progress["stage"], progress["stages"]
+    spent = now-progress["since"]
+    index = list(stages).index(stage)
+    left = sum(list(stages.values())[index+1:])
+    estimate = stages[stage]
+    label = stage
+    if stage == "Generating scene":
+        tokens = ("Thermal erosion","Carving caves","Placing woodland","Placing flight group",
+                  "Placing herd","Building landscape mesh","Sampling Infinigen Nature fields")
+        label = max((t for t in tokens if t in tail), key=tail.rfind, default=stage)
+    if stage == "Rendering":
+        samples = re.findall(r"Sample (\d+)/(\d+)", tail)
+        if samples:
+            a,b = map(int,samples[-1])
+            label = f"Rendering · {a} / {b} samples"
+        times = re.findall(r"Remaining:([\d:.]+)", tail)
+        if "Retrying on CPU" in tail:
+            label = "Rendering on CPU"
+        if times and samples and samples[-1][0] != samples[-1][1]:
+            estimate = spent + sum(float(v)*60**i for i,v in enumerate(reversed(times[-1].split(":")))) + 2
+    fraction = min(.96, spent/max(estimate,.1))
+    done = sum(list(stages.values())[:index]) + stages[stage]*fraction
+    progress["percent"] = max(progress["percent"],min(99,int(100*done/sum(stages.values()))))
+    return dict(stage=label,elapsed=int(now-progress["start"]),
+                remaining=round(left+estimate-spent) if spent<estimate else None,
+                percent=progress["percent"])
+gpu_env = Path(sys.prefix) / "gpu"
+python_gpu = gpu_env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+report = gpu_env / "device.json"
+gpu = json.loads(report.read_text()) if report.exists() and python_gpu.exists() else {}
+
+
+@app.get("/device")
+def device():
+    return {"gpu": gpu.get("name"), "backend": "CUDA" if gpu.get("available") else "CPU"}
+
+
+def preview(folder, log, backend, quality, aspect):
+    exe = python_gpu if backend == "CUDA" else sys.executable
+    try:
+        result = subprocess.run([exe, "-u", "preview.py", folder, backend, *map(str,qualities[quality]), aspect], cwd=root,
+                                stdout=log, stderr=subprocess.STDOUT,
+                                timeout={"draft":180,"standard":600,"fine":2400}[quality] if backend == "CUDA" else None)
+        image = folder / "Camera" / "0000.png"
+        if result.returncode == 0 and image.exists() and image.stat().st_size:
+            return backend
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log.write(f"{exc}\n".encode())
+    if backend == "CUDA":
+        log.write(b"CUDA render failed or timed out. Retrying on CPU.\n")
+        log.flush()
+        return preview(folder, log, "CPU", quality, aspect)
+    raise RuntimeError("CPU preview failed")
+
+
+def run(folder, args, settings, view_only=False):
+    global active
+    state = "Failed"
+    timing = {}
+    try:
+        with (folder / ("view.log" if view_only else "run.log")).open("wb") as log:
+            engine = ["terrain.py"] if args[0] in terrain_defaults else ["-m", "infinigen2.generate"]
+            for stage in progress["stages"]:
+                with lock:
+                    progress.update(stage=stage,since=time.monotonic())
+                if stage == "Rendering":
+                    backend = settings["backend"]
+                    used = preview(folder, log, backend, settings["quality"], settings["aspect"])
+                    (folder / "renderer.txt").write_text(used if used == backend else "CPU fallback")
+                else:
+                    command = {"Building bird asset":["wildlife_asset.py","bird"],
+                               "Building herd asset":["wildlife_asset.py","herbivore"],
+                               "Generating scene":[*engine,*args],
+                               "Preparing 3D view":["export_view.py", folder]}[stage]
+                    subprocess.run([sys.executable,"-u",*command],cwd=root,stdout=log,
+                                   stderr=subprocess.STDOUT,env=dict(os.environ,PYTHONUTF8="1"),check=True)
+                timing[stage] = time.monotonic()-progress["since"]
+        if not view_only:
+            (folder/"timing.json").write_text(json.dumps(timing))
+        state = "Complete"
+    except Exception:
+        with (folder / ("view.log" if view_only else "run.log")).open("a") as log:
+            traceback.print_exc(file=log)
+        state = "Failed"
+    finally:
+        with lock:
+            active = None
+            (folder / ("view-status.txt" if view_only else "status.txt")).write_text(state)
+
+
+def launch(folder, args, settings, view_only=False):
+    global active
+    stages = {"Preparing 3D view":12} if view_only else plan(settings)
+    active = folder.name
+    progress.update(start=time.monotonic(),since=time.monotonic(),stages=stages,
+                    stage=next(iter(stages)),view_only=view_only,percent=0)
+    threading.Thread(target=run,args=(folder,args,settings,view_only),daemon=True).start()
+
+
+@app.post("/jobs/<job>/view")
+def old_view(job):
+    folder = outputs / job
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+",job) or not (folder/"scene.blend").is_file():
+        abort(404)
+    with lock:
+        if active:
+            abort(409)
+        if not (folder/"view.glb").exists():
+            launch(folder, ["view"], {}, True)
+    return {"id":job},202
+
+
+@app.get("/")
+def index():
+    return send_from_directory(root, "index.html")
+
+
+@app.get("/catalog")
+def generators():
+    return catalog
+
+
+@app.post("/jobs")
+def submit():
+    global active
+    data = request.get_json()
+    if not isinstance(data, dict):
+        abort(400)
+    name = data.get("generator")
+    category = next((c for c in catalog if name in catalog[c]), None)
+    seed = data.get("seed", 0)
+    render = data.get("render", False)
+    backend = data.get("backend", device()["backend"])
+    quality = data.get("quality","draft")
+    if not isinstance(quality,str) or quality not in qualities:
+        abort(400)
+    aspect = data.get("aspect","16:9")
+    if aspect not in ("16:9","9:16","1:1"):
+        abort(400)
+    settings = dict(generator=name,seed=seed,render=render,backend=backend,quality=quality,aspect=aspect)
+    if backend not in ("CPU", device()["backend"]):
+        abort(400)
+    if not category or type(seed) is not int or not 0 <= seed < 2**31 or type(render) is not bool:
+        abort(400)
+    if category == "Terrain":
+        height, sea = terrain_defaults[name]
+        relief = data.get("relief", height)
+        water = data.get("water", sea)
+        settings.update(relief=relief,water=water,caves=data.get("caves",name=="karst_caves"))
+        if type(settings["caves"]) is not bool:
+            abort(400)
+        for key, limit, default in (("birds",24,0),("herd",18,0),("trees",100,70 if name=="forest_valley" else 0),("erosion",60,0)):
+            v = data.get(key,default)
+            if type(v) is not int or not 0 <= v <= limit:
+                abort(400)
+            settings[key]=v
+        if type(relief) is not int or not 5 <= relief <= 200 or type(water) is not int or not 0 <= water <= 95:
+            abort(400)
+    with lock:
+        if active:
+            return {"error": "Generation in progress", "id": active}, 409
+        job = datetime.now().strftime("%Y%m%d-%H%M%S-%f") + f"-{name}-{seed}"
+        folder = outputs / job
+        folder.mkdir()
+        if category == "Terrain":
+            args = [name, str(seed), str(folder), str(relief), str(water)]
+        else:
+            args = [name] + {"Object": ["object_demo"], "Material": ["material_sphere"], "Scene": []}[category]
+            args += ["--seed", str(seed), "--output", str(folder), "--save_blend"]
+        (folder / "args.json").write_text(json.dumps(args))
+        (folder/"settings.json").write_text(json.dumps(settings,indent=2))
+        launch(folder,args,settings)
+    return {"id": job}, 202
+
+
+@app.get("/jobs")
+def history():
+    return {"active": active, "jobs": sorted([p.parent.name for p in outputs.glob("*/args.json")], reverse=True)}
+
+
+@app.get("/jobs/<job>")
+def status(job):
+    folder = outputs / job
+    if job in (".", "..") or "\\" in job or ":" in job or not (folder / "args.json").is_file():
+        abort(404)
+    with lock:
+        marker = folder / "status.txt"
+        state = "Running" if active == job else marker.read_text() if marker.exists() else "Interrupted"
+    log = folder / ("view.log" if (folder/"view.log").exists() else "run.log")
+    tail = ""
+    if log.exists():
+        with log.open("rb") as f:
+            f.seek(max(0, log.stat().st_size - 3500))
+            tail = f.read().decode(errors="replace")
+    renderer = folder / "renderer.txt"
+    with lock:
+        details = current_progress(tail) if active==job else None
+    config = folder/"settings.json"
+    return {"state": state, "progress":details, "settings":json.loads(config.read_text()) if config.exists() else None,
+            "renderer": renderer.read_text() if renderer.exists() else None,
+            "log": tail, "files": [p.relative_to(folder).as_posix()
+            for p in folder.rglob("*") if p.is_file()]}
+
+
+@app.get("/files/<path:name>")
+def download(name):
+    return send_from_directory(outputs, name)
+
+
+if __name__ == "__main__":
+    server = create_server(app, host="127.0.0.1", port=0)
+    print(f"http://127.0.0.1:{server.effective_port}", flush=True)
+    server.run()
