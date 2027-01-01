@@ -586,7 +586,8 @@ async function display(target){
      if(ticket!==transition)return
      viewport.hidden=true
      viewport.classList.remove('loading')
-     if(!el('still').disabled)await display('render')
+     if(!el('still').disabled&&!current.files.includes('movie.mp4'))await display('render')
+     else track({...current,state:'3D unavailable'})
      notify('3D unavailable. Check WebGL or download the GLB.')
      console.error(e)
      return
@@ -598,7 +599,10 @@ async function display(target){
      target='movie'
      movie.src=file(selected,'movie.mp4')
      movie.hidden=false
-     movie.play().catch(()=>{})
+     movie.onerror=()=>{
+       if(ticket!==transition)return
+       notify('Video unavailable. Open the 3D scene or check Downloads.')
+     }
    }else{
      const url=file(selected,current.settings?.shot?'render.png':'Camera/0000.png')
      picture.src=url
@@ -668,7 +672,7 @@ function schedule(token,callback){
    try{await callback()}catch(e){fail(e);schedule(token,callback)}
  },850)
 }
-async function select(id,restore=false,viewJob=false){
+async function select(id,restore=false,viewJob=false,startup=false){
  let shown=false
  el("progress").classList.remove("overModel")
  const token=++sequence
@@ -679,8 +683,11 @@ async function select(id,restore=false,viewJob=false){
  transition++
  el('viewport').classList.remove('loading')
  el('shoot').hidden=true
- el('movie').pause()
- el('movie').hidden=true
+ const video=el('movie')
+ video.onerror=null
+ video.pause()
+ video.hidden=true
+ if(video.hasAttribute('src')){video.removeAttribute('src');video.load()}
  view.cancel()
  el('empty').hidden=el('viewport').hidden=picture.hidden=el('progress').hidden=true
  const refresh=async()=>{
@@ -690,8 +697,10 @@ async function select(id,restore=false,viewJob=false){
      try{job.sourceScene=await api('/jobs/'+job.settings.source)}catch{/* The output can outlive its source. */}
      if(token!==sequence)return
      const shot=job.settings.shot
-     setShot(shot)
-     el('finish').value=shot.quality==='proof'?'hd':shot.quality
+     if(!startup){
+       setShot(shot)
+       el('finish').value=shot.quality==='proof'?'hd':shot.quality
+     }
    }
    current=job
    syncJobs(info)
@@ -706,7 +715,7 @@ async function select(id,restore=false,viewJob=false){
    el('title').textContent=title(names(sceneId()))
    el('subtitle').textContent=['Seed '+id.split('-').at(-1),job.settings?.quality?title(job.settings.quality):null].filter(Boolean).join('  ·  ')
    const shot=job.settings?.shot
-   if(shot)el('subtitle').textContent=title(shot.motion)+' · '+shot.width+' × '+shot.height+' · '+title(shot.quality)
+   if(shot)el('subtitle').textContent=title(shot.motion)+(shot.frames>1?' · '+shot.frames+' frames':'')+' · '+shot.width+' × '+shot.height+' · '+title(shot.quality)
    body.classList.remove('starting')
    if(job.state==='Running'||job.state==='Queued'){
      track(job)
@@ -734,6 +743,8 @@ async function select(id,restore=false,viewJob=false){
      track({...job,state:'3D export failed'})
    }else if(job.state!=='Complete'&&!requested){
      track(job)
+   }else if(startup&&job.sourceScene?.files.includes('view.glb')){
+     await display('model')
    }else if(shot&&(job.files.includes('movie.mp4')||job.files.includes('render.png'))){
      await display('render')
    }else if(requested||job.files.includes('view.glb')||!job.files.includes('Camera/0000.png')){
@@ -786,7 +797,18 @@ async function init(){
  category()
  syncJobs(info)
  controls()
- if(active||jobs.length)await select(active||jobs[0],true)
- else{el('empty').hidden=false;toggle('edit')}
+ if(active)return select(active,true,false,true)
+ // Keep the most recent output paired with its editable source. Skip orphaned
+ // exports on startup, but leave them available in Creations.
+ for(const id of jobs){
+   if(!['animation','still'].includes(names(id)))return select(id,true,false,true)
+   const job=await api('/jobs/'+id)
+   if(job.state==='Complete'&&jobs.includes(job.settings?.source)){
+     const source=await api('/jobs/'+job.settings.source)
+     if(source.files.includes('view.glb'))return select(id,true,false,true)
+   }
+ }
+ el('empty').hidden=false
+ toggle('edit')
 }
 init().catch(fail).finally(()=>body.classList.remove('starting'))
