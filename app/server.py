@@ -246,6 +246,28 @@ def render_shot(folder, settings, log):
             (frames/"sequence.zip").replace(folder/"sequence.zip")
 
 
+def export_model(command, settings, log):
+    """Use the isolated GPU Blender for asset baking, preserving CPU recovery."""
+    generator = settings.get("generator")
+    use_gpu = (generator and generator not in nature.RECIPES and generator not in terrain_defaults
+               and settings.get("backend") == "CUDA" and gpu.get("available"))
+    attempts = []
+    if use_gpu:
+        attempts.append((python_gpu, ["--cuda"], 600))
+    attempts.extend([(sys.executable, [], None), (sys.executable, ["--plain"], None)])
+    for exe, flags, timeout in attempts:
+        try:
+            execute([exe, "-u", *command, *flags], cwd=root, stdout=log, stderr=subprocess.STDOUT,
+                    env=dict(os.environ, PYTHONUTF8="1"), check=True, timeout=timeout)
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+            if flags == ["--plain"]:
+                raise
+            log.write(b"CUDA export failed. Retrying on CPU.\n" if flags
+                      else b"Color export failed. Retrying geometry only.\n")
+            log.flush()
+
+
 def run(folder, args, settings, view_only=False):
     global active
     state = "Failed"
@@ -290,20 +312,16 @@ def run(folder, args, settings, view_only=False):
                     command = commands[stage]
                     log.write(f"\n--- {stage} ---\n".encode())
                     log.flush()
-                    def worker(*extra):
-                        execute([sys.executable, "-u", *command, *extra], cwd=root, stdout=log,
-                                stderr=subprocess.STDOUT, env=dict(os.environ,PYTHONUTF8="1"), check=True)
-                    try:
-                        worker()
-                    except subprocess.CalledProcessError:
-                        if stage == "Preparing landscape preview":
+                    if stage in ("Preparing 3D view", "Preparing landscape preview"):
+                        try:
+                            export_model(command, settings, log)
+                        except subprocess.CalledProcessError:
+                            if stage != "Preparing landscape preview":
+                                raise
                             log.write(b"Landscape preview unavailable. Continuing.\n")
-                        elif stage == "Preparing 3D view":
-                            log.write(b"Color export failed. Retrying geometry only.\n")
-                            log.flush()
-                            worker("--plain")
-                        else:
-                            raise
+                    else:
+                        execute([sys.executable, "-u", *command], cwd=root, stdout=log,
+                                stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONUTF8="1"), check=True)
                 timing[stage] = time.monotonic()-progress["since"]
         if not view_only:
             (folder/"timing.json").write_text(json.dumps(timing))
@@ -664,7 +682,7 @@ def status(job):
         files = [folder/name for name in ("render.png","movie.mp4","run.log","sequence.zip","cameras.json")]
     elif settings and settings.get("generator") in nature.RECIPES:
         files = [folder/name for name in ("Camera/0000.png", "scene.blend", "view.glb",
-                 "settings.json", "run.log", "view.log", "polycounts.txt", "timing.json", "args.json")]
+                 "settings.json", "run.log", "view.log", "surface-notes.txt", "polycounts.txt", "timing.json", "args.json")]
     else:
         files = folder.rglob("*")
     return {"state": state, "progress":details, "landscape":(folder/"coarse/view.glb").is_file(), "settings":settings,

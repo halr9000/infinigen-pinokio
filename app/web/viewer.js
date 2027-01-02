@@ -27,7 +27,16 @@ const ortho=new T.OrthographicCamera(-1,1,1,-1,.01,20000)
 let renderer,controls,root,camera=persp,box,center,radius,homePose,animation,frame,loadId=0
 let showSky=true
 const host=el('viewport')
-const tan=Math.tan(T.MathUtils.degToRad(persp.fov/2))
+let tan
+function setLens(fov){
+  const angle=Number.isFinite(fov)?T.MathUtils.clamp(fov,1,150):48
+  tan=Math.tan(T.MathUtils.degToRad(angle/2))
+  for(const cam of [persp,skyCamera]){
+    cam.fov=angle
+    cam.updateProjectionMatrix()
+  }
+}
+setLens(48)
 
 function draw(){
   if(!renderer||host.hidden)return
@@ -116,6 +125,7 @@ export function fit(animated=true){
 }
 export function home(animated=true){
   if(!root)return
+  setLens(homePose?.fov)
   if(homePose){
     const {target,position}=homePose
     move(target,position,animated,camera===ortho?ortho.top/(position.distanceTo(target)*tan):1)
@@ -313,8 +323,9 @@ export async function load(url,v2=false){
   if(saved){
     const position=saved.getWorldPosition(new V())
     const target=position.clone().addScaledVector(saved.getWorldDirection(new V()),Math.max(radius*.02,position.distanceTo(center)))
-    homePose={position,target}
+    homePose={position,target,fov:saved.fov}
   }
+  setLens(homePose?.fov)
   controls.object=camera=persp
   el('ortho').setAttribute('aria-pressed','false')
   el('sky').setAttribute('aria-pressed',String(showSky))
@@ -334,6 +345,7 @@ export function snapshot(){
 
 export function restoreShot(shot){
   stop()
+  setLens(shot.fov)
   camera=shot.orthoHeight?ortho:persp
   controls.object=camera
   if(camera===ortho){

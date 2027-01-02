@@ -618,7 +618,7 @@ el('renderView').onclick=async()=>{
 function downloads(){
  const links=el('links')
  links.replaceChildren()
- for(const [path,label] of Object.entries({'sequence.zip':'Frames + cameras · ZIP','cameras.json':'Camera data · JSON','movie.mp4':'Animation · MP4','render.png':'Blender render · PNG','view.glb':'3D model · GLB','scene.blend':'Blender project · BLEND','Camera/0000.png':'Preview · PNG'})){
+ for(const [path,label] of Object.entries({'sequence.zip':'Frames + cameras · ZIP','cameras.json':'Camera data · JSON','movie.mp4':'Animation · MP4','render.png':'Blender render · PNG','view.glb':'3D model · GLB','surface-notes.txt':'Surface limitations · TXT','scene.blend':'Blender project · BLEND','Camera/0000.png':'Preview · PNG'})){
    const owner=current?.files.includes(path)?selected:current?.sourceScene?.files.includes(path)?sceneId():null
    if(!owner)continue
    const a=document.createElement('a')

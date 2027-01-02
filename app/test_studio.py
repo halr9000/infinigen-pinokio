@@ -1,4 +1,6 @@
 """Run with the app environment from the app directory. Never writes to outputs."""
+import io
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +20,25 @@ class StudioTests(unittest.TestCase):
             p = patch.object(server,key,val)
             p.start()
             self.addCleanup(p.stop)
+
+    def test_surface_export_fallback_order(self):
+        command = ["export_view.py", self.folder]
+        settings = dict(generator="tv_setup_rand", backend="CUDA")
+        with patch.object(server, "gpu", {"available": True}), patch.object(server, "execute") as run:
+            run.side_effect = [subprocess.TimeoutExpired(command, 600),
+                               subprocess.CalledProcessError(1, command), None]
+            server.export_model(command, settings, io.BytesIO())
+            self.assertEqual([call.args[0][4:] for call in run.call_args_list],
+                             [["--cuda"], [], ["--plain"]])
+            run.reset_mock()
+            run.side_effect = server.Cancelled()
+            with self.assertRaises(server.Cancelled):
+                server.export_model(command, settings, io.BytesIO())
+            self.assertEqual(run.call_count, 1)
+            run.reset_mock()
+            run.side_effect = None
+            server.export_model(command, dict(settings, generator="nature_forest"), io.BytesIO())
+            self.assertNotIn("--cuda", run.call_args.args[0])
 
     def test_render_camera_snapshot(self):
         source = self.folder/"demo-1"
@@ -235,6 +256,7 @@ class StudioTests(unittest.TestCase):
                 self.assertIn("execute_tasks.generate_resolution=(288,512)", commands[stage])
             (folder/"coarse").mkdir()
             (folder/"coarse/scene.blend").touch()
+            (folder/"surface-notes.txt").write_text("Vertex colors only")
             (folder/"scene.blend").write_bytes(b"test")
             (folder/"run.log").write_text("Searching for camera viewpoints: 42/100 [00:08]")
             server.progress.update(stage=server.nature.COARSE)
@@ -242,6 +264,7 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(result["settings"]["detail"], "light")
             self.assertIn("42/100", result["progress"]["stage"])
             self.assertIn("scene.blend", result["files"])
+            self.assertIn("surface-notes.txt", result["files"])
             self.assertNotIn("coarse/scene.blend", result["files"])
             with self.client.get(f"/files/{job}/scene.blend") as download:
                 self.assertEqual(download.data, b"test")

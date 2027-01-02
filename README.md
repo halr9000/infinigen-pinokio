@@ -103,7 +103,9 @@ New UI jobs skip still rendering. The API supports optional PNGs with `render: t
 
 Left drag to orbit, right drag or Shift + drag to pan, scroll or pinch to zoom. Double-click a surface to focus. Click the compass to return to the scene camera or drag it to orbit. The binoculars cycle between wildlife groups when present. Press A to fit, O for orthographic and F for fullscreen. Press Escape or double-click the canvas to leave fullscreen.
 
-The browser loads Three.js and Lucide locally. The GLB is a static view. Small models use baked diffuse and emission colors. Larger models use vertex colors. Studio terrain keeps its biome colors. Failed bakes fall back to plain geometry. Existing models keep their previous appearance until regenerated. Use the Blender file for the original materials, lighting and procedural details.
+The browser loads Three.js and Lucide locally. The GLB is a static view. Studio terrain keeps its biome colors. Princeton Nature previews bake colors onto the initial landscape. Reduced plants keep separate material groups for bark and foliage. Repeated tree parts share geometry using `EXT_mesh_gpu_instancing`. External viewers need support for this extension to display the canopy. Scattered ground cover and airborne particles may be absent. Dense scenes above 80,000 faces use vertex colors.
+
+Smaller assets bake color, emission and roughness. Linked normals provide bump detail. Direct Principled BSDF opacity becomes a cutout at 50%. Studio uses its isolated CUDA worker for eligible asset exports on supported workstations, then retries on CPU if needed. If color baking fails on CPU, Studio tries plain geometry. Look in **Downloads → Surface limitations** for details when a material is approximated. Existing models keep their previous appearance until regenerated. The Blender file retains the original materials, lighting and procedural details.
 
 See the [3D milestone plan](docs/3d-plan.md).
 
